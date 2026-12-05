@@ -1,29 +1,29 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
+
+const getInitialFormData = (tileType, currentData) => {
+  // Merge template defaults with current data
+  const defaults = tileType.startsWith('npc')
+    ? { name: 'New NPC', dialogue: [{ stage: 0, text: 'Hello!' }], passable: true }
+    : tileType.startsWith('enemy')
+    ? { name: 'New Enemy', hp: 5, damage: 1, loot: '', behavior: 'stalk', detectionRange: 5, passable: true }
+    : tileType.startsWith('exit')
+    ? { name: 'Exit', destinationMode: 'adjacent', targetRoomId: '', targetPosition: { x: 2, y: 2 }, passable: true }
+    : { name: 'New Item', description: 'A mysterious object.', passable: true };
+
+  return { ...defaults, ...(currentData || {}) };
+};
 
 const EntityForm = ({ tileType, currentData, onSave, onCancel }) => {
-  const [formData, setFormData] = useState({});
+  const [prevProps, setPrevProps] = useState({ tileType, currentData });
+  const [formData, setFormData] = useState(() => getInitialFormData(tileType, currentData));
 
-  useEffect(() => {
-    // Merge template defaults with current data
-    const defaults = tileType.startsWith('npc') 
-      ? { name: 'New NPC', dialogue: [{ stage: 0, text: 'Hello!' }], passable: true }
-      : tileType.startsWith('enemy')
-      ? { name: 'New Enemy', hp: 5, damage: 1, loot: '', behavior: 'stalk', detectionRange: 5, passable: true }
-      : tileType.startsWith('exit')
-      ? { name: 'Exit', destinationMode: 'adjacent', targetRoomId: '', targetPosition: { x: 2, y: 2 }, passable: true }
-      : { name: 'New Item', description: 'A mysterious object.', passable: true };
-      
-    setFormData({ ...defaults, ...(currentData || {}) });
-  }, [tileType, currentData]);
+  if (prevProps.tileType !== tileType || prevProps.currentData !== currentData) {
+    setPrevProps({ tileType, currentData });
+    setFormData(getInitialFormData(tileType, currentData));
+  }
 
   const handleChange = (field, value) => {
     setFormData(prev => ({ ...prev, [field]: value }));
-  };
-
-  const handleDialogueChange = (idx, text) => {
-    const newDialogue = [...formData.dialogue];
-    newDialogue[idx] = { ...newDialogue[idx], text };
-    setFormData(prev => ({ ...prev, dialogue: newDialogue }));
   };
 
   return (

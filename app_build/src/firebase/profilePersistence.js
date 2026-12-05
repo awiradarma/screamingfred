@@ -112,7 +112,9 @@ export async function loadPlayerProfile() {
       // Keep local sync in line
       try {
         localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(merged));
-      } catch (e) {}
+      } catch {
+        // Ignore localStorage sync errors
+      }
 
       return merged;
     }

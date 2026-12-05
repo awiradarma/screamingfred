@@ -6,7 +6,7 @@ import React, { useState, useRef, useCallback } from 'react';
 export default function CommandInput({ onSubmit, disabled }) {
   const [value, setValue] = useState('');
   const [history, setHistory] = useState([]);
-  const [historyIndex, setHistoryIndex] = useState(-1);
+  const [, setHistoryIndex] = useState(-1);
   const inputRef = useRef(null);
 
   const handleSubmit = useCallback((e) => {

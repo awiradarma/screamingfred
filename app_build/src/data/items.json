@@ -300,5 +300,26 @@
     "name": "Slipper Key",
     "description": "The legendary key to open the gates of Shoeboxlandia, gifted by Derf.",
     "type": "quest"
+  },
+  "food_glowcap": {
+    "name": "Glowcap",
+    "description": "A bright purple cave mushroom that smells faintly like ozone. Mildly restorative.",
+    "type": "food",
+    "onUse": {
+      "action": "heal",
+      "value": 3,
+      "consume": true,
+      "successMessage": "You nibble the Glowcap mushroom. It tingles with a faint cave-ozone zap! +3 HP!"
+    }
+  },
+  "tool_lace": {
+    "name": "Long Shoelace",
+    "description": "A pristine, extra-long shoelace coiled neatly on the Shoe Rack.",
+    "type": "tool"
+  },
+  "quest_lexicon_shard": {
+    "name": "Lexicon Shard",
+    "description": "A warm crystallised fragment of the Lexicon Sphere. It pulses faintly and smells of old books and fresh ink.",
+    "type": "quest"
   }
 }

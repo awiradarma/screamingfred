@@ -479,12 +479,16 @@ class ProceduralPlayer {
     this.activeNodes.forEach(node => {
       try {
         node.stop();
-      } catch (e) {}
+      } catch {
+        // Ignore if node already stopped
+      }
     });
     this.activeNodes.clear();
     try {
       this.gainNode.disconnect();
-    } catch (e) {}
+    } catch {
+      // Ignore if already disconnected
+    }
   }
   
   get volume() {

@@ -1,5 +1,5 @@
 import { db } from './config.js';
-import { collection, doc, setDoc, getDocs, getDoc, query, where, serverTimestamp } from 'firebase/firestore';
+import { collection, doc, setDoc, getDocs, getDoc, serverTimestamp } from 'firebase/firestore';
 
 const WORLD_ROOMS_COLLECTION = 'world_rooms';
 const REGION_THEMES_COLLECTION = 'region_themes';
@@ -55,7 +55,7 @@ export const fetchWorldRooms = async () => {
                 if (typeof data[key] === 'string' && (data[key].startsWith('[') || data[key].startsWith('{'))) {
                     try {
                         data[key] = JSON.parse(data[key]);
-                    } catch (e) {
+                    } catch {
                         // Not valid JSON, keep as string
                     }
                 }

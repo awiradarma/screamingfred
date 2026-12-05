@@ -4,6 +4,19 @@
  * Theme-consistent seeding, BFS pathfinding verification, and combat validation.
  */
 
+/**
+ * Deterministic mulberry32 PRNG for reproducible tests & seeded runs.
+ */
+export function createSeededRng(seed) {
+  let a = (seed >>> 0) || 1;
+  return function rng() {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 // Simple BFS to find if a path exists from (sx, sy) to (tx, ty) in a 5x5 grid
 function isPathable(grid, tiles, sx, sy, tx, ty) {
   const height = grid.length;
@@ -103,11 +116,19 @@ const THEME_BLUEPRINTS = {
 /**
  * Procedurally generate a 5-room adventure run.
  * Creates: Start (0,0), North (0,-1), South (0,1), East (1,0), West (-1,0)
+ * @param {string} characterId
+ * @param {number} characterLevel
+ * @param {number} [victories=0]
+ * @param {{ rng?: () => number, seed?: number, theme?: string }} [options={}]
  */
-export function generateAdventureWorld(characterId, characterLevel, victories = 0) {
-  // 1. Pick a random theme
+export function generateAdventureWorld(characterId, characterLevel, victories = 0, options = {}) {
+  const rng = options.rng || (options.seed !== undefined ? createSeededRng(options.seed) : Math.random);
+
+  // 1. Pick a random theme (or use forced theme when specified)
   const themes = Object.keys(THEME_BLUEPRINTS);
-  const themeName = themes[Math.floor(Math.random() * themes.length)];
+  const themeName = (options.theme && THEME_BLUEPRINTS[options.theme])
+    ? options.theme
+    : themes[Math.floor(rng() * themes.length)];
   const bp = THEME_BLUEPRINTS[themeName];
 
   console.log(`Generating Adventure World: Character: ${characterId}, Theme: ${themeName}, Victories: ${victories}`);
@@ -123,11 +144,11 @@ export function generateAdventureWorld(characterId, characterLevel, victories = 
 
   const roomKeys = Object.keys(coords);
   // Pick one random outer room to host the Victory Tile
-  const victoryRoomKey = ["north", "south", "east", "west"][Math.floor(Math.random() * 4)];
+  const victoryRoomKey = ["north", "south", "east", "west"][Math.floor(rng() * 4)];
 
   // Pick one random non-victory outer room to guarantee hosting an enemy so runs never feel completely empty
   const remainingOuterKeys = ["north", "south", "east", "west"].filter(k => k !== victoryRoomKey);
-  const guaranteedEnemyRoomKey = remainingOuterKeys[Math.floor(Math.random() * remainingOuterKeys.length)];
+  const guaranteedEnemyRoomKey = remainingOuterKeys[Math.floor(rng() * remainingOuterKeys.length)];
 
   // Helper to build a room grid
   function generateGridForRoom(roomKey) {
@@ -169,7 +190,7 @@ export function generateAdventureWorld(characterId, characterLevel, victories = 
       { x: 3, y: 3 }
     ];
     cornerFloors.forEach(pos => {
-      if (Math.random() > 0.5) {
+      if (rng() > 0.5) {
         grid[pos.y][pos.x] = "wall";
       }
     });
@@ -185,7 +206,7 @@ export function generateAdventureWorld(characterId, characterLevel, victories = 
       grid[2][2] = 'victory_portal';
       // Scale victory guarding enemy chance with victories
       const victoryEnemyChance = Math.min(0.95, 0.5 + victories * 0.05);
-      if (Math.random() < victoryEnemyChance) {
+      if (rng() < victoryEnemyChance) {
         grid[1][2] = 'enemy_mob';
       }
     } else if (!isStart) {
@@ -194,19 +215,19 @@ export function generateAdventureWorld(characterId, characterLevel, victories = 
       } else {
         // Scale other rooms enemy chance with victories
         const enemyChance = Math.min(0.9, 0.6 + victories * 0.03);
-        grid[2][2] = Math.random() < enemyChance ? 'enemy_mob' : 'item_chest';
+        grid[2][2] = rng() < enemyChance ? 'enemy_mob' : 'item_chest';
       }
 
       // Chest density scaling (decreases slightly as victory count scales)
       const chestChance = Math.max(0.15, 0.4 - victories * 0.02);
-      if (Math.random() < chestChance) {
+      if (rng() < chestChance) {
         grid[1][2] = 'item_chest';
       }
 
       // Extra enemy spawn at higher difficulties (victories >= 2)
       if (victories >= 2 && grid[3][2] === 'floor') {
         const extraEnemyChance = Math.min(0.6, (victories - 1) * 0.15);
-        if (Math.random() < extraEnemyChance) {
+        if (rng() < extraEnemyChance) {
           grid[3][2] = 'enemy_mob';
         }
       }
@@ -214,14 +235,14 @@ export function generateAdventureWorld(characterId, characterLevel, victories = 
       // It is the start room. At victories >= 3, add minor starting hazard enemies
       if (victories >= 3) {
         const hazardChance = Math.min(0.7, 0.2 + (victories - 3) * 0.05);
-        if (Math.random() < hazardChance) {
+        if (rng() < hazardChance) {
           const targetCoords = [
             { x: 1, y: 2 },
             { x: 3, y: 2 },
             { x: 2, y: 1 },
             { x: 2, y: 3 }
           ];
-          const choice = targetCoords[Math.floor(Math.random() * targetCoords.length)];
+          const choice = targetCoords[Math.floor(rng() * targetCoords.length)];
           if (grid[choice.y][choice.x] === 'floor') {
             grid[choice.y][choice.x] = 'enemy_mob';
           }
@@ -234,7 +255,6 @@ export function generateAdventureWorld(characterId, characterLevel, victories = 
 
   // 2. Generate each of the 5 rooms
   roomKeys.forEach(roomKey => {
-    const isStart = roomKey === 'start';
     const isVictory = roomKey === victoryRoomKey;
     const roomName = bp.roomNames[roomKeys.indexOf(roomKey)];
     const grid = generateGridForRoom(roomKey);
@@ -292,7 +312,7 @@ export function generateAdventureWorld(characterId, characterLevel, victories = 
     }
 
     // Add Chest definition
-    const randItem = bp.items[Math.floor(Math.random() * bp.items.length)];
+    const randItem = bp.items[Math.floor(rng() * bp.items.length)];
     tiles.item_chest = {
       passable: true,
       description: "A rusty metal padlock chest lies on the ground.",
@@ -305,7 +325,7 @@ export function generateAdventureWorld(characterId, characterLevel, victories = 
 
     // Add Enemy definitions and placements
     const entities = [];
-    const enemySpec = bp.enemies[Math.floor(Math.random() * bp.enemies.length)];
+    const enemySpec = bp.enemies[Math.floor(rng() * bp.enemies.length)];
     const isGuaranteedEnemyRoom = roomKey === guaranteedEnemyRoomKey;
 
     // Calculate scaling metrics based on victories (Roguelike Ascension)

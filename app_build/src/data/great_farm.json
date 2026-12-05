@@ -53,6 +53,7 @@
       "passable": true,
       "description": "A highly prized, perfectly healthy subterranean potato growing in a special plot.",
       "item": {
+        "itemId": "suitable_potato",
         "name": "Suitable Potato",
         "type": "quest",
         "description": "A rare, non-rotten potato from the Great Farm. It looks almost too perfect.",

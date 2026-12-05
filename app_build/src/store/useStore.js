@@ -4,12 +4,19 @@ import { worldData, getRoomAt } from '../data/worldData.js';
 import { fetchWorldRooms } from '../firebase/worldPersistence.js';
 import { fetchItemRegistry, loadRegistryFromLocal, migrateStaticItems } from '../firebase/registryPersistence.js';
 import { savePlayerSession, loadPlayerSession, clearPlayerSession, verifyAdminSecret } from '../firebase/sessionPersistence.js';
-import { getDefaultProfile, loadPlayerProfile, savePlayerProfile } from '../firebase/profilePersistence.js';
+import { loadPlayerProfile, savePlayerProfile } from '../firebase/profilePersistence.js';
 import { generateAdventureWorld } from '../utils/proceduralWorldGenerator.js';
-import staticItems from '../data/items.json' assert { type: 'json' };
+import staticItems from '../data/items.json' with { type: 'json' };
+import {
+  CONQUEST_REWARDS,
+  applyAutoRevive,
+  applyConquestRewards,
+  tickActiveEffects,
+  executeShopTrade,
+  calculateAdventureRunRewards,
+} from '../engine/gameRules.js';
 import { 
   playSynthSFX, 
-  playRetroBleep, 
   playDialogueBleeps, 
   speakDialogue, 
   setBgmVolume, 
@@ -76,64 +83,7 @@ function playAudioForMessages(messages, activeAction, storeState) {
   });
 }
 
-export const CONQUEST_REWARDS = [
-  {
-    id: "detective_intuition",
-    name: "Detective's Intuition",
-    requiredItems: ["clue_empty_fridge", "flavor_photo", "quest_note"],
-    requiredItemNames: ["Empty Fridge Clue", "Old Photo", "Freddista's Note"],
-    rewardMessage: "You piece together the clues! The Empty Fridge, the Old Photo, and Freddista's Note all point to one thing... wait, actually it just points to the fact you are a great detective! You learned Detective's Intuition! (Reveals hidden items)",
-    ability: { id: "detectives_intuition", name: "Detective's Intuition", description: "Automatically reveals hidden things in dark corners without needing a light.", type: "passive", icon: "🕵️‍♂️" }
-  },
-  {
-    id: "master_tinkerer",
-    name: "Master Tinkerer",
-    requiredItems: ["flavor_signpost", "quest_strong_shoelace", "item_silver_eyelet"],
-    requiredItemNames: ["Signpost Info", "Strong Shoelace", "Silver Eyelet"],
-    rewardMessage: "You've gathered a signpost, a shoelace, and an eyelet. You realize you can build almost anything with this junk! You learned Master Tinkerer! (Passive)",
-    ability: { id: "master_tinkerer", name: "Master Tinkerer", description: "Expertise in repurposing junk. Allows interacting with complex machinery and stuck hatches.", type: "passive", icon: "🔧" }
-  },
-  {
-    id: "natures_bounty",
-    name: "Nature's Bounty",
-    requiredItems: ["item_berries", "item_pollen", "item_pillow"],
-    requiredItemNames: ["Rubber Berries", "Yellow Pollen", "Soft Pillow"],
-    rewardMessage: "Berries, pollen, and a cotton ball pillow. You've spent so much time in the wild you've developed a sixth sense for terrain! You learned Nature's Bounty! (Reveals room layout on map)",
-    ability: { id: "natures_bounty_vision", name: "Nature's Bounty", description: "Your naturalist instincts allow you to perceive the full layout of any room at a glance.", type: "passive", icon: "🗺️" }
-  },
-  {
-    id: "bio_synthesizer",
-    name: "Bio-Synthesizer",
-    requiredItems: ["item_rubber", "item_mushrooms", "item_vine"],
-    requiredItemNames: ["Rubber Piece", "Glowing Mushrooms", "Pulsing Vine"],
-    rewardMessage: "A rubber piece, glowing mushrooms, and a pulsing vine... You fuse them together into a strange, living patch! You learned Bio-Synthesizer! (Passive)",
-    ability: { id: "bio_synthesizer", name: "Bio-Synthesizer", description: "Your deep connection to weird ecology makes you slightly more resilient.", type: "passive", icon: "🌱" }
-  },
-  {
-    id: "culinary_alchemist",
-    name: "Culinary Alchemist",
-    requiredItems: ["spicy_noodles", "suitable_potato", "item_forest_spud"],
-    requiredItemNames: ["Spicy Noodles", "Suitable Potato", "Forest Spud"],
-    rewardMessage: "A balanced meal of factory spice, farm starch, and forest goodness! You feel incredibly grounded. You learned Stable Footing! (Prevents unintended launches)",
-    ability: { id: "stable_footing", name: "Stable Footing", description: "Your incredible balance allows you to walk safely on jiggly jelly surfaces.", type: "passive", icon: "👞" }
-  },
-  {
-    id: "optical_overload",
-    name: "Optical Overload",
-    requiredItems: ["item_magnifying_lens", "item_shiny_reflector"],
-    requiredItemNames: ["Magnifying Lens", "Shiny Reflector"],
-    rewardMessage: "Between the magnifying lens and the shiny reflector, your vision is enhanced beyond normal shoe capabilities! You learned Thermal Sight! (Passive)",
-    ability: { id: "thermal_sight", name: "Thermal Sight", description: "Advanced infrared vision. Reveals life forms (NPCs/Enemies) and machinery through darkness and fog.", type: "passive", icon: "👁️" }
-  },
-  {
-    id: "expectation_resonance",
-    name: "Expectant Grace",
-    requiredItems: ["item_gorilla_hair", "item_stethoscope_bell", "item_obsidian_shard"],
-    requiredItemNames: ["Gorilla Hair", "Stethoscope Bell", "Obsidian Shard"],
-    rewardMessage: "You combine the Gorilla Hair, the Stethoscope Bell, and the Obsidian Shard. The starchy resonance hums around your sole! You learned Expectant Float! (Prevents falling/sliding in chasms)",
-    ability: { id: "expectant_float", name: "Expectant Float", description: "Float gracefully over hazards. Immune to sliding, falling, or acid pits.", type: "passive", icon: "🎈" }
-  }
-];
+export { CONQUEST_REWARDS };
 
 /**
  * Zustand store for the MUD text adventure.
@@ -159,28 +109,23 @@ export const useStore = create((set, get) => ({
 
   // Audio Settings State
   audioSettings: (() => {
-    try {
-      const saved = localStorage.getItem('screamingfred_audio_settings');
-      if (saved) {
-        return {
-          masterVolume: 0.7,
-          bgmVolume: 0.5,
-          sfxVolume: 0.6,
-          voiceVolume: 0.8,
-          mode: 'bleeps',
-          ...JSON.parse(saved)
-        };
-      }
-    } catch (e) {
-      console.warn("Failed to load audio settings from localStorage:", e);
-    }
-    return {
+    const defaults = {
       masterVolume: 0.7,
       bgmVolume: 0.5,
       sfxVolume: 0.6,
       voiceVolume: 0.8,
       mode: 'bleeps',
     };
+    if (typeof localStorage === 'undefined') return defaults;
+    try {
+      const saved = localStorage.getItem('screamingfred_audio_settings');
+      if (saved) {
+        return { ...defaults, ...JSON.parse(saved) };
+      }
+    } catch (e) {
+      console.warn("Failed to load audio settings from localStorage:", e);
+    }
+    return defaults;
   })(),
 
   // UI / View State
@@ -249,7 +194,8 @@ export const useStore = create((set, get) => ({
       if (activeMode === 'story') {
         // Reconstitute room from session coordinates
         const [sx, sy, sz] = session.roomCoordinates.replace(/[()]/g, '').split(',').map(s => parseInt(s.trim()));
-        startRoom = get().worldRooms[`${sx},${sy}`] || getRoomAt(sx, sy, sz || 0);
+        const z = Number.isNaN(sz) ? 0 : sz;
+        startRoom = get().worldRooms[`${sx},${sy},${z}`] || get().worldRooms[`${sx},${sy}`] || getRoomAt(sx, sy, z);
 
         if (!startRoom) {
           console.warn(`Room at ${sx},${sy},${sz} not found! Resetting to Fred's house.`);
@@ -342,7 +288,7 @@ export const useStore = create((set, get) => ({
       const items = await fetchItemRegistry();
       set({ itemRegistry: items });
       get().addMessage('Success: Item Registry synced to Cloud!', 'system');
-    } catch (e) {
+    } catch {
       get().addMessage('Failed to sync registry.', 'warning');
     } finally {
       set({ isSyncing: false });
@@ -370,82 +316,20 @@ export const useStore = create((set, get) => ({
     const trade = trades.find(t => t.id === tradeId);
     if (!trade) return;
 
-    // Check if player has required items
-    const requiredItem = trade.give.itemId;
-    const requiredCount = trade.give.count;
-
-    const playerInventory = [...gameState.inventory];
-    const matchingItems = playerInventory.filter(item => item.itemId === requiredItem || item.name === trade.give.name);
-
-    if (matchingItems.length < requiredCount) {
-      addMessage(`Cannot trade: You do not have enough ${trade.give.name}. Required: ${requiredCount}, Have: ${matchingItems.length}`, 'warning');
-      return;
-    }
-
-    // Check single purchase limits (if already traded permanent ability/upgrade)
-    if (trade.maxTrades === 1) {
-      const key = `trade_completed_${tradeId}`;
-      if (gameState.stateFlags[key]) {
-        addMessage(`Cannot trade: You have already completed this unique trade!`, 'warning');
-        return;
-      }
-    }
-
-    // Process trade: Deduct items
-    let deducted = 0;
-    const updatedInventory = [];
-    for (const item of playerInventory) {
-      if (deducted < requiredCount && (item.itemId === requiredItem || item.name === trade.give.name)) {
-        deducted++;
-      } else {
-        updatedInventory.push(item);
-      }
-    }
-
-    // Build the updated state
-    const newState = {
-      ...gameState,
-      inventory: updatedInventory,
-      stateFlags: {
-        ...gameState.stateFlags,
-      }
-    };
-
-    // Track completed flag if limited
-    if (trade.maxTrades === 1) {
-      const key = `trade_completed_${tradeId}`;
-      newState.stateFlags[key] = true;
-    }
-
-    // Grant reward
-    const reward = trade.receive;
-    if (reward.type === 'item') {
-      const template = itemRegistry[reward.itemId] || { name: reward.name, type: 'resource' };
-      const newItem = { ...template, itemId: reward.itemId, type: template.type || 'resource' };
-      newState.inventory.push(newItem);
-      addMessage(`🤝 Traded ${requiredCount}x ${trade.give.name} for ${reward.count}x ${reward.name}!`, 'loot');
-    } else if (reward.type === 'max_hp') {
-      newState.maxHP = (newState.maxHP || 10) + reward.value;
-      newState.playerHP = (newState.playerHP || 10) + reward.value; // Heal as well
-      addMessage(`🤝 Traded ${requiredCount}x ${trade.give.name}! Your Max HP increased permanently by ${reward.value}! (Max HP is now ${newState.maxHP})`, 'loot');
-    } else if (reward.type === 'ability') {
-      if (!newState.abilities) newState.abilities = [];
-      newState.abilities.push(reward.ability);
-      addMessage(`🤝 Traded ${requiredCount}x ${trade.give.name}! You learned a new passive ability: ${reward.ability.icon} ${reward.ability.name}!`, 'loot');
-    }
+    const result = executeShopTrade(gameState, trade, itemRegistry);
+    result.messages.forEach(m => addMessage(m.text, m.type));
+    if (!result.success) return;
 
     // Play retro SFX for successful trade
     const { audioSettings } = get();
     const sfxVol = (audioSettings.sfxVolume || 0.6) * (audioSettings.masterVolume || 0.7);
     playSynthSFX('loot', sfxVol);
 
-    set({ gameState: newState });
+    set({ gameState: result.state });
     savePlayerSession(get());
 
     // Refresh active shop trades dynamically
-    const updatedTrades = trades.map(t => {
-      return t;
-    });
+    const updatedTrades = trades.map(t => t);
     set(state => ({
       shopActive: { ...state.shopActive, trades: updatedTrades }
     }));
@@ -545,8 +429,8 @@ export const useStore = create((set, get) => ({
       return;
     }
 
-    // Check Firestore cache first, then static worldData
-    const dynamicRoom = worldRooms[coordKey];
+    // Check Firestore cache first (3D key, with 2D fallback), then static worldData
+    const dynamicRoom = worldRooms[`${x},${y},${z}`] || worldRooms[coordKey];
     const room = dynamicRoom || getRoomAt(x, y, z);
 
     if (room) {
@@ -560,7 +444,7 @@ export const useStore = create((set, get) => ({
    * Process a player command string.
    */
   submitCommand: async (rawInput) => {
-    const { resetGame, addMessage } = get();
+    const { resetGame } = get();
     if (!rawInput) return;
 
     const normalized = rawInput.toLowerCase().trim();
@@ -620,79 +504,24 @@ export const useStore = create((set, get) => ({
       const echoMsg = { text: rawInput, type: 'player', timestamp: Date.now() };
 
       // Process through the engine
-      const { state: newState, messages } = processCommand(gameState, rawInput, itemRegistry);
-      
+      const engineResult = processCommand(gameState, rawInput, itemRegistry);
+      let newState = engineResult.state;
+      const messages = [...engineResult.messages];
+
       // Auto-Revive check (Magical Pasta)
-      if (newState.playerHP <= 0) {
-        const pastaIdx = newState.inventory.findIndex(item => item.itemId === 'magical_pasta' || item.name === 'Magical Pasta');
-        if (pastaIdx > -1) {
-          newState.inventory.splice(pastaIdx, 1);
-          newState.playerHP = newState.maxHP || 10;
-          messages.push({
-            text: "🔊 Space-time warps! The Magical Pasta in your inventory glows with a warm, starchy light! You are revived from the brink of defeat and your health is fully restored!",
-            type: "loot"
-          });
-        }
-      }
+      const reviveResult = applyAutoRevive(newState);
+      newState = reviveResult.state;
+      messages.push(...reviveResult.messages);
 
       // Check for Conquest Rewards
-      // Automatically check after every action if any conquests are complete
-      const finalInventory = [...newState.inventory];
-      const finalAbilities = [...(newState.abilities || [])];
-      
-      for (const conquest of CONQUEST_REWARDS) {
-        // Only grant if they don't already have the ability
-        if (!finalAbilities.some(a => a.id === conquest.ability.id)) {
-          const hasAllItems = conquest.requiredItems.every((reqId, index) => {
-            const reqName = conquest.requiredItemNames ? conquest.requiredItemNames[index] : null;
-            return finalInventory.some(item => item.itemId === reqId || item.name === reqId || (reqName && item.name === reqName) || (reqName && item.name.includes(reqName)));
-          });
-          if (hasAllItems) {
-            messages.push({ text: `🎉 CONQUEST COMPLETE: ${conquest.name} 🎉`, type: 'system' });
-            messages.push({ text: conquest.rewardMessage, type: 'loot' });
-            finalAbilities.push(conquest.ability);
-            
-            // Remove the consumed conquest items
-            conquest.requiredItems.forEach((reqId, index) => {
-              const reqName = conquest.requiredItemNames ? conquest.requiredItemNames[index] : null;
-              const idx = finalInventory.findIndex(item => item.itemId === reqId || item.name === reqId || (reqName && item.name === reqName) || (reqName && item.name.includes(reqName)));
-              if (idx > -1) finalInventory.splice(idx, 1);
-            });
-          }
-        }
-      }
-      
-      newState.inventory = finalInventory;
-      newState.abilities = finalAbilities;
+      const conquestResult = applyConquestRewards(newState);
+      newState = conquestResult.state;
+      messages.push(...conquestResult.messages);
 
       // Decrement active effects
-      const turnTakingActions = ['move', 'use', 'attack', 'scream', 'interact', 'talk', 'north', 'south', 'east', 'west', 'n', 's', 'e', 'w'];
-      let finalActiveEffects = newState.activeEffects || [];
-      const tickMessages = [];
-      const action = rawInput.toLowerCase().trim().split(' ')[0];
-      
-      if (turnTakingActions.includes(action) && finalActiveEffects.length > 0) {
-        const remainingEffects = [];
-        for (const effect of finalActiveEffects) {
-          // Apply effect per tick
-          if (effect.type === 'reduce_max_hp') {
-            const reduction = effect.value || 1;
-            newState.maxHP = Math.max(1, (newState.maxHP || 10) - reduction);
-            newState.playerHP = Math.min(newState.playerHP, newState.maxHP);
-            tickMessages.push({ text: `⚡ Energy Drain saps your vitality! Max HP reduced to ${newState.maxHP}!`, type: 'danger', timestamp: Date.now() });
-          }
-
-          // Decrement duration
-          effect.duration -= 1;
-          if (effect.duration > 0) {
-            remainingEffects.push(effect);
-          } else {
-            tickMessages.push({ text: `The effect of ${effect.name} has worn off.`, type: 'system', timestamp: Date.now() });
-          }
-        }
-        finalActiveEffects = remainingEffects;
-      }
-      newState.activeEffects = finalActiveEffects;
+      const effectResult = tickActiveEffects(newState, rawInput);
+      newState = effectResult.state;
+      const tickMessages = effectResult.messages;
 
       const timestampedMessages = messages.map(m => ({ ...m, timestamp: Date.now() }));
       
@@ -757,24 +586,18 @@ export const useStore = create((set, get) => ({
    * Trigger the idle attack logic from the engine.
    */
   triggerIdleAttack: () => {
-    const { gameState, gameLog, startIdleTimer } = get();
+    const { gameState, startIdleTimer } = get();
     if (!gameState || gameState.playerHP <= 0) return;
 
-    const { state: newState, messages } = getEnemyIdleAttacks(gameState);
+    const idleResult = getEnemyIdleAttacks(gameState);
+    let newState = idleResult.state;
+    const messages = [...idleResult.messages];
     
     if (messages.length > 0) {
       // Auto-Revive check (Magical Pasta)
-      if (newState.playerHP <= 0) {
-        const pastaIdx = newState.inventory.findIndex(item => item.itemId === 'magical_pasta' || item.name === 'Magical Pasta');
-        if (pastaIdx > -1) {
-          newState.inventory.splice(pastaIdx, 1);
-          newState.playerHP = newState.maxHP || 10;
-          messages.push({
-            text: "🔊 Space-time warps! The Magical Pasta in your inventory glows with a warm, starchy light! You are revived from the brink of defeat and your health is fully restored!",
-            type: "loot"
-          });
-        }
-      }
+      const reviveResult = applyAutoRevive(newState);
+      newState = reviveResult.state;
+      messages.push(...reviveResult.messages);
       const timestampedMessages = messages.map(m => ({ ...m, timestamp: Date.now() }));
       const isAdventure = get().activeMode === 'adventure';
       set(state => ({
@@ -863,7 +686,8 @@ export const useStore = create((set, get) => ({
       let restoredStoryState = null;
       if (storySession) {
         const [sx, sy, sz] = storySession.roomCoordinates.replace(/[()]/g, '').split(',').map(s => parseInt(s.trim()));
-        const room = get().worldRooms[`${sx},${sy}`] || getRoomAt(sx, sy, sz || 0) || worldData.freds_house;
+        const z = Number.isNaN(sz) ? 0 : sz;
+        const room = get().worldRooms[`${sx},${sy},${z}`] || get().worldRooms[`${sx},${sy}`] || getRoomAt(sx, sy, z) || worldData.freds_house;
         restoredStoryState = {
           room,
           playerPosition: storySession.playerPosition,
@@ -1113,65 +937,14 @@ export const useStore = create((set, get) => ({
 
     console.log(`endAdventureRun called. Outcome: ${outcome}`);
 
-    // 1. Calculate Enemies Defeated
-    const enemiesDefeated = Object.keys(gameState.stateFlags).filter(key => {
-      return key.endsWith('_defeated') && gameState.stateFlags[key] === true;
-    }).length;
+    const {
+      updatedProfile,
+      runSummary,
+      refundedCount,
+      breakdown: { baseXP, enemyXP, lootXP, totalXPGained },
+    } = calculateAdventureRunRewards(gameState, playerProfile, outcome);
 
-    // 2. Refund Unused Packed Items & Count Looted Items
-    const refundPool = gameState.startingItemsRefundPool || [];
-    const currentInventory = [...gameState.inventory];
-    
-    const updatedStartingItemsPool = { ...playerProfile.startingItemsPool };
-    let refundedCount = 0;
-
-    // Process refunds
-    refundPool.forEach(itemId => {
-      // Find item in current inventory
-      const idx = currentInventory.findIndex(item => item.itemId === itemId);
-      if (idx > -1) {
-        // Item is unused, refund it!
-        updatedStartingItemsPool[itemId] = (updatedStartingItemsPool[itemId] || 0) + 1;
-        currentInventory.splice(idx, 1); // remove from temporary list to avoid double refunds
-        refundedCount++;
-      }
-    });
-
-    // All remaining items inside currentInventory are newly looted items!
-    const newLootCount = currentInventory.length;
-    const finalLootNames = currentInventory.map(item => item.name);
-
-    // 3. Calculate EXP
-    const baseXP = outcome === 'victory' ? 10 : 3;
-    const enemyXP = enemiesDefeated * (outcome === 'victory' ? 2 : 1);
-    const lootXP = outcome === 'victory' ? newLootCount * 1 : 0;
-    const totalXPGained = baseXP + enemyXP + lootXP;
-
-    // 4. Create Run Summary History Entry
-    const runSummary = {
-      runId: `run_${Date.now()}`,
-      timestamp: new Date().toISOString(),
-      theme: gameState.room?.theme || "Shoebox Forest",
-      character: gameState.activeCharacter || "fred",
-      outcome,
-      expGained: totalXPGained,
-      enemiesDefeated,
-      turnsTaken: gameState.turnCount || 0,
-      finalHP: `${gameState.playerHP}/${gameState.maxHP}`,
-      finalInventory: finalLootNames,
-      seed: Math.floor(Math.random() * 1000000)
-    };
-
-    // 5. Update Profile
-    const updatedHistory = [runSummary, ...(playerProfile.runHistory || [])];
-    const updatedProfile = {
-      ...playerProfile,
-      totalEXP: playerProfile.totalEXP + totalXPGained,
-      startingItemsPool: updatedStartingItemsPool,
-      runHistory: updatedHistory.slice(0, 50) // Cap history list at 50 runs to prevent bloat
-    };
-
-    // 6. Transition View
+    // Transition View
     set({
       playerProfile: updatedProfile,
       lastRunSummary: runSummary,

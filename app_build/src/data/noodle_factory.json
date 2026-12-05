@@ -51,6 +51,7 @@
       "passable": true,
       "description": "Giant boiling vats filled with premium Indomie, steaming ramen, and delicious Mac and Cheese! The noodles look incredibly tempting.",
       "item": {
+        "itemId": "spicy_noodles",
         "name": "Spicy Noodles",
         "type": "pasta",
         "description": "Exotic and very spicy noodles from the factory. Hot enough to melt ice!",

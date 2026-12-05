@@ -27,7 +27,7 @@
       "description": "The rift swirling back to the Bridge of Blah.",
       "targetRoomId": "bridge_of_blah",
       "targetPosition": {
-        "x": 3,
+        "x": 2,
         "y": 3
       }
     },

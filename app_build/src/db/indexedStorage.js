@@ -17,7 +17,7 @@ export const emptyDraftTemplate = {
 
 export const initDB = async () => {
     return openDB(DB_NAME, DB_VERSION, {
-        upgrade(db, oldVersion, newVersion) {
+        upgrade(db) {
             if (!db.objectStoreNames.contains(STORE_DRAFTS)) {
                 db.createObjectStore(STORE_DRAFTS);
             }

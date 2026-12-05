@@ -6,7 +6,6 @@ export default function AdventureHub() {
   const {
     playerProfile,
     toggleGameMode,
-    activeMode,
     selectedAdventureCharacter,
     selectAdventureCharacter,
     adventureEquippedItems,

@@ -7,11 +7,11 @@
 import { parseCommand, getHelpText } from './commandParser.js';
 import {
   describeRoom, describeTile, describeMovement, describeBlocked,
-  describeScream, getNPCDialogue, getNPCHint,
-  describeItemFound, describeAttack, describeEnemyDefeated,
+  describeScream, getNPCDialogue,
+  describeAttack, describeEnemyDefeated,
   describeEnemyAttacks, getWelcomeMessage, formatEntityName
 } from './textGenerator.js';
-import { getRoomData, getRoomAt, isValidCoordinate } from '../data/worldData.js';
+import { getRoomData } from '../data/worldData.js';
 
 // Direction vectors for grid movement
 const DIR_VECTORS = {
@@ -1505,7 +1505,6 @@ function handleInteract(state, target, messages, globalItems = {}) {
     }
   }
 
-  const verb = tileData.interactionVerb || 'SEARCH';
   const flagKey = `room_${state.room.room_id}_tile_${tileType}_x${state.playerPosition.x}_y${state.playerPosition.y}_opened`;
   const legacyFlagKey = `room_${state.room.room_id}_tile_${tileType}_opened`;
   
@@ -1709,7 +1708,7 @@ function handleTalk(state, messages, globalItems = {}) {
 
   // Handle onComplete actions (Standard format)
   if (bestStage.onComplete) {
-    const { action, itemId, flagSet, msg, value, effect } = bestStage.onComplete;
+    const { action, itemId, flagSet, value, effect } = bestStage.onComplete;
     
     if (action === 'give_item' && itemId && globalItems[itemId]) {
       const rewardKey = `reward_${npcKey}_stage${bestStageIdx}_${itemId}`;
@@ -2216,7 +2215,7 @@ function handleUse(state, itemTarget, messages, globalItems = {}) {
   let usedSuccessfully = false;
 
   switch (action) {
-    case 'heal':
+    case 'heal': {
       const healAmount = value || 0;
       // Boost maxHP if the heal amount is higher than current maxHP (e.g., Ultra Golden Potato)
       if (healAmount > newState.maxHP) {
@@ -2226,8 +2225,9 @@ function handleUse(state, itemTarget, messages, globalItems = {}) {
       messages.push({ text: successMessage || `You use ${formatEntityName(item.name)} and feel revitalized!`, type: 'hint' });
       usedSuccessfully = true;
       break;
+    }
 
-    case 'heal_and_cleanse':
+    case 'heal_and_cleanse': {
       const cleanseHeal = value || 0;
       modifyPlayerHP(newState, cleanseHeal, messages);
       // Clear all active debuffs
@@ -2235,8 +2235,9 @@ function handleUse(state, itemTarget, messages, globalItems = {}) {
       messages.push({ text: successMessage || `You feel revitalized and all debuffs are cleared!`, type: 'loot' });
       usedSuccessfully = true;
       break;
+    }
 
-    case 'unlock':
+    case 'unlock': {
       // Check if player is on OR adjacent to the target tile
       const adjacentUnlocked = getAdjacentTiles(state);
       const isNearTargetUnlocked = adjacentUnlocked.some(tile => tile.type === target) || getCurrentTile(state) === target;
@@ -2249,6 +2250,7 @@ function handleUse(state, itemTarget, messages, globalItems = {}) {
         messages.push({ text: failureMessage || `There's nothing to unlock with ${formatEntityName(item.name)} here. Try standing closer to it.`, type: 'warning' });
       }
       break;
+    }
 
     case 'set_flag':
       newState.stateFlags = { ...state.stateFlags, [flagSet]: true };
@@ -2292,7 +2294,7 @@ function handleUse(state, itemTarget, messages, globalItems = {}) {
       }
       break;
 
-    case 'damage_enemy':
+    case 'damage_enemy': {
       // DYNAMIC TARGETING: If no target specified, or if we want to be flexible, find enemies in room
       let finalTarget = target;
       
@@ -2377,6 +2379,7 @@ function handleUse(state, itemTarget, messages, globalItems = {}) {
         messages.push({ text: failureMessage || `There's no ${finalTarget || 'target'} to use this on here.`, type: 'warning' });
       }
       break;
+    }
 
     default:
       messages.push({ text: 'That item doesn\'t seem to do anything useful.', type: 'system' });
@@ -2400,13 +2403,6 @@ function handleHelp(state, messages) {
 }
 
 // ── Enemy Combat Logic ────────────────────────────────
-
-/**
- * Check if two positions are in exactly same location.
- */
-function isSamePosition(pos1, pos2) {
-  return pos1.x === pos2.x && pos1.y === pos2.y;
-}
 
 /**
  * Process attacks from all enemies on the same tile as the player.
