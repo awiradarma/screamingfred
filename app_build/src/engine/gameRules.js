@@ -366,3 +366,80 @@ export function calculateAdventureRunRewards(
     breakdown: { baseXP, enemyXP, lootXP, totalXPGained },
   };
 }
+
+/**
+ * Story Mode rooms that automatically record a checkpoint upon arrival.
+ */
+export const CHECKPOINT_ROOMS = new Set([
+  'mountain_base',      // Before Barry the Battery
+  'noodle_factory',     // Before Barry ambush -> Scrapyard
+  'scary_scrapyard',    // Before Cutlery Monster
+  'bridge_of_blah',     // Before Barry & Derf Ch. 1 climax
+  'forgotten_forest',   // Before Shadow Stalker 2 & memory fog
+  'land_of_creativity', // Before Derf Ch. 2 climax
+]);
+
+/**
+ * Creates a deep-cloned, Firestore-safe checkpoint snapshot of Story Mode state.
+ */
+export function createCheckpointSnapshot(state, label = null) {
+  if (!state || !state.room || state.generatedWorld) return null;
+
+  return {
+    label: label || state.room.room_name || state.room.room_id,
+    roomId: state.room.room_id,
+    roomCoordinates: state.room.world_coord || '15,15,0',
+    playerPosition: { ...state.playerPosition },
+    playerHP: state.maxHP || 10,
+    maxHP: state.maxHP || 10,
+    inventory: (state.inventory || []).map(item => ({ ...item })),
+    stateFlags: { ...(state.stateFlags || {}) },
+    npcStages: { ...(state.npcStages || {}) },
+    discoveredRooms: [...(state.discoveredRooms || [])],
+    abilities: (state.abilities || []).map(a => (typeof a === 'object' ? { ...a } : a)),
+    activeCharacter: state.activeCharacter || null,
+    savedAt: Date.now(),
+  };
+}
+
+/**
+ * Restores a Story Mode gameState from its saved checkpoint snapshot.
+ * Restores full HP, clears active debuffs, and resets room entities/enemyHP cleanly.
+ */
+export function restoreFromCheckpoint(state, resolveRoom) {
+  const cp = state?.checkpoint;
+  if (!cp) {
+    return { restored: false, state, messages: [{ text: 'No checkpoint available to restore.', type: 'warning' }] };
+  }
+
+  const room = resolveRoom(cp.roomId, cp.roomCoordinates);
+  if (!room) {
+    return { restored: false, state, messages: [{ text: 'Could not locate checkpoint room.', type: 'warning' }] };
+  }
+
+  const restoredState = {
+    ...state,
+    room,
+    playerPosition: { ...(cp.playerPosition || room.player_start) },
+    playerHP: cp.maxHP || 10,
+    maxHP: cp.maxHP || 10,
+    inventory: (cp.inventory || []).map(item => ({ ...item })),
+    stateFlags: { ...(cp.stateFlags || {}) },
+    npcStages: { ...(cp.npcStages || {}) },
+    enemyHP: {},
+    entities: (room.entities || []).map(e => ({ ...e })),
+    discoveredRooms: [...(cp.discoveredRooms || state.discoveredRooms || [])],
+    abilities: (cp.abilities || []).map(a => (typeof a === 'object' ? { ...a } : a)),
+    activeEffects: [],
+    activeCharacter: cp.activeCharacter || undefined,
+    checkpoint: cp,
+  };
+
+  return {
+    restored: true,
+    state: restoredState,
+    messages: [
+      { text: `🔄 Restored checkpoint: ${cp.label}! Your HP has been fully restored (${restoredState.playerHP}/${restoredState.maxHP}).`, type: 'system' },
+    ],
+  };
+}

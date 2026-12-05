@@ -206,8 +206,13 @@ export function describeItemFound(itemData) {
 /**
  * Generate combat text.
  */
-export function describeAttack(enemyData, damage) {
-  return `You strike ${withArticle(enemyData.name)} for ${damage} damage! (${Math.max(0, enemyData.hp - damage)} HP remaining)`;
+export function describeAttack(enemyData, damage, remainingHP = null) {
+  const maxHP = enemyData.maxHP ?? enemyData.hp;
+  const shownHP = remainingHP !== null
+    ? Math.max(0, remainingHP)
+    : Math.max(0, enemyData.hp - damage);
+  const hpSuffix = maxHP ? `${shownHP}/${maxHP} HP remaining` : `${shownHP} HP remaining`;
+  return `You strike ${withArticle(enemyData.name)} for ${damage} damage! (${hpSuffix})`;
 }
 
 export function describeEnemyDefeated(enemyData) {

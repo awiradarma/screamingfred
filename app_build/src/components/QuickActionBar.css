@@ -1,0 +1,454 @@
+/* ── QuickActionBar — Kid-Friendly 1-Tap Touch Bar ─────────────── */
+
+.quick-action-bar-wrapper {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-input);
+  border-top: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.quick-action-bar-wrapper.is-disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.quick-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+}
+
+/* Base 1-tap action pill */
+.qab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 6px 13px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--bg-panel);
+  color: var(--text-bright);
+  font-family: var(--font-display);
+  font-size: 0.85rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  touch-action: manipulation;
+  user-select: none;
+  transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.qab-btn:hover:not(:disabled) {
+  background: var(--bg-panel-hover);
+  transform: translateY(-1px);
+}
+
+.qab-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.qab-btn:focus-visible,
+.qab-dir-btn:focus-visible,
+.qab-item-btn:focus-visible,
+.qab-tray-close:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 2px;
+}
+
+.qab-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Contextual color accents */
+.qab-talk {
+  border-color: rgba(179, 136, 255, 0.55);
+  background: rgba(179, 136, 255, 0.14);
+  color: #e9d5ff;
+}
+
+.qab-talk:hover:not(:disabled) {
+  background: rgba(179, 136, 255, 0.25);
+  border-color: var(--accent-purple);
+}
+
+.qab-keep-talking {
+  border: 2px solid var(--accent-gold);
+  background: linear-gradient(135deg, rgba(255, 215, 0, 0.24), rgba(0, 229, 255, 0.2));
+  color: #fffbeb;
+  font-weight: 700;
+  box-shadow: 0 0 14px rgba(255, 215, 0, 0.35), 0 0 6px rgba(0, 229, 255, 0.25);
+  animation: qabTalkPulse 1.4s ease-in-out infinite;
+}
+
+.qab-keep-talking:hover:not(:disabled) {
+  background: linear-gradient(135deg, rgba(255, 215, 0, 0.36), rgba(0, 229, 255, 0.3));
+}
+
+@keyframes qabTalkPulse {
+  0%, 100% {
+    box-shadow: 0 0 10px rgba(255, 215, 0, 0.35), 0 0 4px rgba(0, 229, 255, 0.2);
+    border-color: var(--accent-gold);
+  }
+  50% {
+    box-shadow: 0 0 18px rgba(0, 229, 255, 0.55), 0 0 10px rgba(255, 215, 0, 0.45);
+    border-color: var(--accent-cyan);
+  }
+}
+
+.qab-interact {
+  border-color: rgba(255, 215, 0, 0.55);
+  background: rgba(255, 215, 0, 0.14);
+  color: #fef08a;
+}
+
+.qab-interact:hover:not(:disabled) {
+  background: rgba(255, 215, 0, 0.24);
+  border-color: var(--accent-gold);
+}
+
+.qab-trade {
+  border-color: rgba(57, 255, 133, 0.55);
+  background: rgba(57, 255, 133, 0.14);
+  color: #bbf7d0;
+}
+
+.qab-trade:hover:not(:disabled) {
+  background: rgba(57, 255, 133, 0.24);
+  border-color: var(--accent-green);
+}
+
+.qab-attack {
+  border-color: rgba(255, 71, 87, 0.7);
+  background: rgba(255, 71, 87, 0.18);
+  color: #fecdd3;
+  font-weight: 700;
+}
+
+.qab-attack:hover:not(:disabled) {
+  background: rgba(255, 71, 87, 0.3);
+  border-color: var(--color-danger);
+}
+
+.qab-scream {
+  border-color: rgba(255, 107, 129, 0.55);
+  background: rgba(255, 107, 129, 0.14);
+  color: #ffe4e6;
+}
+
+.qab-scream:hover:not(:disabled) {
+  background: rgba(255, 107, 129, 0.25);
+  border-color: var(--color-scream);
+}
+
+.qab-stare,
+.qab-deduce {
+  border-color: rgba(0, 229, 255, 0.48);
+  background: rgba(0, 229, 255, 0.12);
+  color: #cffafe;
+}
+
+.qab-stare:hover:not(:disabled),
+.qab-deduce:hover:not(:disabled),
+.qab-stare.is-active {
+  background: rgba(0, 229, 255, 0.24);
+  border-color: var(--accent-cyan);
+}
+
+.qab-special {
+  border-color: rgba(255, 145, 0, 0.6);
+  background: rgba(255, 145, 0, 0.16);
+  color: #ffedd5;
+}
+
+.qab-special:hover:not(:disabled) {
+  background: rgba(255, 145, 0, 0.28);
+  border-color: var(--accent-orange);
+}
+
+.qab-use {
+  border-color: rgba(0, 229, 255, 0.45);
+  background: rgba(0, 229, 255, 0.1);
+  color: var(--text-bright);
+}
+
+.qab-use:hover:not(:disabled),
+.qab-use.is-active {
+  background: rgba(0, 229, 255, 0.22);
+  border-color: var(--accent-cyan);
+  box-shadow: 0 0 10px rgba(0, 229, 255, 0.2);
+}
+
+.qab-count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(0, 229, 255, 0.22);
+  color: var(--accent-cyan);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.qab-look {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-primary);
+}
+
+.qab-look:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* ── Inline Trays (Item Tray & Stare Strip) ────────────────────── */
+
+.qab-tray {
+  padding: 8px 12px;
+  background: rgba(15, 23, 42, 0.96);
+  border-bottom: 1px solid rgba(0, 229, 255, 0.25);
+  animation: qabTrayIn 0.16s ease-out;
+}
+
+@keyframes qabTrayIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.qab-tray-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.qab-tray-label {
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--accent-cyan);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.qab-tray-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  cursor: pointer;
+  flex-shrink: 0;
+  touch-action: manipulation;
+}
+
+.qab-tray-close:hover {
+  color: var(--text-bright);
+  border-color: rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.12);
+}
+
+/* Stare Direction Strip */
+.qab-stare-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.qab-stare-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1;
+}
+
+.qab-dir-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 7px;
+  border: 1px solid rgba(0, 229, 255, 0.45);
+  background: rgba(0, 229, 255, 0.14);
+  color: var(--text-bright);
+  font-family: var(--font-display);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 0.12s ease, transform 0.12s ease;
+}
+
+.qab-dir-btn:hover:not(:disabled) {
+  background: rgba(0, 229, 255, 0.28);
+  border-color: var(--accent-cyan);
+}
+
+.qab-dir-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+/* Inline 1-Tap Item Tray */
+.qab-item-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 156px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.qab-item-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--bg-panel);
+  color: var(--text-bright);
+  font-family: var(--font-display);
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 0.12s ease, border-color 0.12s ease, transform 0.12s ease;
+}
+
+.qab-item-btn.is-usable {
+  border-color: rgba(57, 255, 133, 0.42);
+  background: rgba(57, 255, 133, 0.1);
+}
+
+.qab-item-btn.is-usable:hover:not(:disabled) {
+  background: rgba(57, 255, 133, 0.22);
+  border-color: var(--accent-green);
+}
+
+.qab-item-btn.is-passive {
+  opacity: 0.85;
+}
+
+.qab-item-btn.is-passive:hover:not(:disabled) {
+  background: var(--bg-panel-hover);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.qab-item-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.qab-item-icon {
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.qab-item-name {
+  font-weight: 600;
+  color: var(--text-bright);
+}
+
+.qab-item-tag {
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.tag-heal {
+  background: rgba(57, 255, 133, 0.18);
+  color: var(--accent-green);
+  border: 1px solid rgba(57, 255, 133, 0.35);
+}
+
+.tag-heal-ultra {
+  background: rgba(255, 215, 0, 0.22);
+  color: var(--accent-gold);
+  border: 1px solid rgba(255, 215, 0, 0.5);
+}
+
+.tag-buff {
+  background: rgba(255, 145, 0, 0.2);
+  color: var(--accent-orange);
+  border: 1px solid rgba(255, 145, 0, 0.4);
+}
+
+.tag-weapon {
+  background: rgba(255, 71, 87, 0.2);
+  color: #fca5a5;
+  border: 1px solid rgba(255, 71, 87, 0.4);
+}
+
+.tag-tool {
+  background: rgba(0, 229, 255, 0.18);
+  color: var(--accent-cyan);
+  border: 1px solid rgba(0, 229, 255, 0.35);
+}
+
+.tag-quest {
+  background: rgba(179, 136, 255, 0.16);
+  color: var(--accent-purple);
+  border: 1px solid rgba(179, 136, 255, 0.32);
+}
+
+/* ── Mobile Responsive ─────────────────────────────────────────── */
+
+@media (max-width: 640px) {
+  .quick-action-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+    padding: 7px 10px;
+    gap: 6px;
+  }
+
+  .qab-btn {
+    min-height: 36px;
+    padding: 6px 11px;
+    font-size: 0.82rem;
+  }
+
+  .qab-tray {
+    padding: 7px 10px;
+  }
+
+  .qab-item-grid {
+    max-height: 132px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qab-keep-talking,
+  .qab-tray {
+    animation: none;
+  }
+}

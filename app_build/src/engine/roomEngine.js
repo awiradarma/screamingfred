@@ -12,6 +12,7 @@ import {
   describeEnemyAttacks, getWelcomeMessage, formatEntityName
 } from './textGenerator.js';
 import { getRoomData } from '../data/worldData.js';
+import { CHECKPOINT_ROOMS, createCheckpointSnapshot } from './gameRules.js';
 
 // Direction vectors for grid movement
 const DIR_VECTORS = {
@@ -579,8 +580,15 @@ export function processCommand(state, rawInput, itemRegistry = {}) {
   }
 
   const turnTakingActions = ['move', 'use', 'attack', 'scream', 'interact', 'talk'];
-  if (turnTakingActions.includes(command.action)) {
-    const entityResult = processLivingEntities(newState, messages);
+  const turnConsumed = result ? result.turnConsumed !== false : false;
+  const actedEnemyIds = result?.actedEnemyIds || [];
+  if (
+    turnTakingActions.includes(command.action) &&
+    turnConsumed &&
+    !newState.adventureCompleted &&
+    newState.playerHP > 0
+  ) {
+    const entityResult = processLivingEntities(newState, messages, actedEnemyIds);
     newState = entityResult.state;
   }
 
@@ -630,6 +638,17 @@ export function processCommand(state, rawInput, itemRegistry = {}) {
         text: describeRoom(scrapyardRoom, newState.stateFlags),
         type: "narrative"
       });
+
+      if (!newState.generatedWorld) {
+        const cp = createCheckpointSnapshot(newState, scrapyardRoom.room_name);
+        if (cp) {
+          newState.checkpoint = cp;
+          messages.push({
+            text: `💾 Checkpoint saved at ${scrapyardRoom.room_name}!`,
+            type: "system"
+          });
+        }
+      }
     }
   }
 
@@ -696,8 +715,15 @@ export function processCommand(state, rawInput, itemRegistry = {}) {
 
 /**
  * Process AI turns for entities (Patrols, Stalkers).
+ * @param {object} state
+ * @param {Array} messages
+ * @param {string[]} [skipAttackIds=[]] - Entity IDs that already attacked or were stunned this turn
  */
-function processLivingEntities(state, messages) {
+function processLivingEntities(state, messages, skipAttackIds = []) {
+  if (!state || state.playerHP <= 0 || state.adventureCompleted) {
+    return { state, messages };
+  }
+
   let newState = { ...state };
   const player = newState.playerPosition;
 
@@ -705,6 +731,11 @@ function processLivingEntities(state, messages) {
     // If entity is an enemy and is defeated (via flag), don't process
     const isDefeated = newState.stateFlags[`${entity.id}_defeated`];
     if (isDefeated) return entity;
+
+    // Skip entity if it already acted (e.g. counter-attacked) this turn, or player already fell
+    if (skipAttackIds.includes(entity.id) || newState.playerHP <= 0) {
+      return entity;
+    }
 
     let nextX = entity.x;
     let nextY = entity.y;
@@ -744,7 +775,7 @@ function processLivingEntities(state, messages) {
       return entity; // Stay put
     }
 
-    // Trigger Combat if entity moves onto Fred
+    // Trigger Combat if entity moves onto or occupies Fred's tile
     if (nextX === player.x && nextY === player.y) {
       const damage = entity.damage || 1;
       modifyPlayerHP(newState, -damage, messages);
@@ -786,7 +817,7 @@ function handleLook(state, messages) {
 export function handleMove(state, direction, messages) {
   if (!direction || !DIR_VECTORS[direction]) {
     messages.push({ text: 'Move where? Try: north, south, east, west (or n/s/e/w)', type: 'system' });
-    return { state, messages };
+    return { state, messages, turnConsumed: false };
   }
 
   const { dx, dy } = DIR_VECTORS[direction];
@@ -802,7 +833,7 @@ export function handleMove(state, direction, messages) {
         text: "🍌 You are a banana! You cannot leave until you fulfill your temporal destiny and lay down as a bridge!",
         type: "warning"
       });
-      return { state, messages };
+      return { state, messages, turnConsumed: false };
     }
   }
 
@@ -811,7 +842,7 @@ export function handleMove(state, direction, messages) {
       text: "⚠️ You cannot exit the scrapyard yet! The dangerous Cutlery Monster blocks the path. You must defeat it first!",
       type: "warning"
     });
-    return { state, messages };
+    return { state, messages, turnConsumed: false };
   }
 
   // Resolve visibility fallback for movement
@@ -860,13 +891,13 @@ export function handleMove(state, direction, messages) {
     } else {
       messages.push({ text: describeBlocked(state), type: 'warning' });
     }
-    return { state, messages };
+    return { state, messages, turnConsumed: false };
   }
 
   // Double check: if targetTile exists but is HIDDEN, we should NOT transition to a world-edge room
   if (transitionRoom && targetTile && !isTargetVisible) {
     messages.push({ text: describeBlocked(state), type: 'warning' });
-    return { state, messages };
+    return { state, messages, turnConsumed: false };
   }
 
   // Use a mutable working state to avoid 'stale state' bugs where flags overwrite pos
@@ -899,7 +930,7 @@ export function handleMove(state, direction, messages) {
         text: failMessage || `${formatEntityName(tileData.name || 'path', true)} is locked.`, 
         type: 'warning' 
       });
-      return { state, messages };
+      return { state, messages, turnConsumed: false };
     }
 
     // Condition met! Handle onSuccess if it hasn't been handled yet
@@ -952,7 +983,7 @@ export function handleMove(state, direction, messages) {
       adventureCompleted: true,
       adventureOutcome: 'victory'
     };
-    return { state: victoryState, messages };
+    return { state: victoryState, messages, turnConsumed: false };
   }
 
   if (finalTileData?.targetRoomId) {
@@ -974,7 +1005,7 @@ export function handleMove(state, direction, messages) {
         text: "⚠️ You can't leave Willy behind! Save him from the fiery pit first.",
         type: "warning"
       });
-      return { state, messages };
+      return { state, messages, turnConsumed: false };
     }
 
     const coordKey = transitionRoom.world_coord;
@@ -1066,20 +1097,37 @@ export function handleMove(state, direction, messages) {
     }
 
 
+    let nextRoomState = {
+      ...finalState,
+      room: transitionRoom,
+      playerPosition: transitionPos || { ...transitionRoom.player_start },
+      entities: finalEntities,
+      discoveredRooms: newDiscovered,
+      inventory: updatedInventory,
+      stateFlags: updatedFlags
+    };
+
+    const extraMessages = [];
+    // Auto-checkpoint when entering major danger/boss rooms in Story Mode
+    if (!finalState.generatedWorld && CHECKPOINT_ROOMS.has(transitionRoom.room_id)) {
+      const cp = createCheckpointSnapshot(nextRoomState, transitionRoom.room_name);
+      if (cp) {
+        nextRoomState = { ...nextRoomState, checkpoint: cp };
+        extraMessages.push({
+          text: `💾 Checkpoint saved at ${transitionRoom.room_name}!`,
+          type: 'system'
+        });
+      }
+    }
+
     return {
-      state: {
-        ...finalState,
-        room: transitionRoom,
-        playerPosition: transitionPos || { ...transitionRoom.player_start },
-        entities: finalEntities,
-        discoveredRooms: newDiscovered,
-        inventory: updatedInventory,
-        stateFlags: updatedFlags
-      },
+      state: nextRoomState,
       messages: [
         ...messages,
-        { text: describeRoom(transitionRoom, updatedFlags), type: 'narrative' }
-      ]
+        { text: describeRoom(transitionRoom, updatedFlags), type: 'narrative' },
+        ...extraMessages,
+      ],
+      turnConsumed: false,
     };
   }
 
@@ -1283,7 +1331,19 @@ function handleInteract(state, target, messages, globalItems = {}) {
         text: "The stone altar is completely cold and silent now.",
         type: "narrative"
       });
-      return { state, messages };
+      return { state, messages, turnConsumed: false };
+    }
+
+    // Save a safe checkpoint BEFORE awakening the Shadow Stalker
+    if (!state.generatedWorld) {
+      const cp = createCheckpointSnapshot(state, 'Before Shadow Stalker (Whispering Cave)');
+      if (cp) {
+        newState.checkpoint = cp;
+        messages.push({
+          text: "💾 Checkpoint saved before awakening the Shadow Stalker!",
+          type: "system"
+        });
+      }
     }
     
     newState.stateFlags = {
@@ -1300,6 +1360,7 @@ function handleInteract(state, target, messages, globalItems = {}) {
         detectionRange: 15,
         damage: 1,
         hp: 8,
+        maxHP: 8,
         x: 4,
         y: 4
       }
@@ -1308,7 +1369,7 @@ function handleInteract(state, target, messages, globalItems = {}) {
       text: "👻 You brush away the cobwebs. Suddenly, a cold wind sweeps through the cave! A terrifying shadowy tennis shoe with burning red eyes rises from the altar: The SHADOW STALKER! 'YOU CANNOT ESCAPE ME!' it shrieks.",
       type: "danger"
     });
-    return { state: newState, messages };
+    return { state: newState, messages, turnConsumed: false };
   }
  
   if (tileType === 'forgotten_shrine') {
@@ -1318,7 +1379,19 @@ function handleInteract(state, target, messages, globalItems = {}) {
         text: "The ancient altar is completely cold and silent now.",
         type: "narrative"
       });
-      return { state, messages };
+      return { state, messages, turnConsumed: false };
+    }
+
+    // Save a safe checkpoint BEFORE awakening Shadow Stalker 2
+    if (!state.generatedWorld) {
+      const cp = createCheckpointSnapshot(state, 'Before Shadow Stalker (Forgotten Forest)');
+      if (cp) {
+        newState.checkpoint = cp;
+        messages.push({
+          text: "💾 Checkpoint saved before awakening the Shadow Stalker!",
+          type: "system"
+        });
+      }
     }
     
     newState.stateFlags = {
@@ -1335,6 +1408,7 @@ function handleInteract(state, target, messages, globalItems = {}) {
         detectionRange: 15,
         damage: 1,
         hp: 8,
+        maxHP: 8,
         x: 0,
         y: 4
       }
@@ -1343,7 +1417,7 @@ function handleInteract(state, target, messages, globalItems = {}) {
       text: "👻 You brush away the dry leaves. The silver trees groan as a dark mist erupts from the roots! A second SHADOW STALKER rises from the fog: 'I HAVE FOUND YOU, SHIELDED ONE!' it howls.",
       type: "danger"
     });
-    return { state: newState, messages };
+    return { state: newState, messages, turnConsumed: false };
   }
 
   if (tileType === 'broken_generator') {
@@ -1473,13 +1547,13 @@ function handleInteract(state, target, messages, globalItems = {}) {
 
   if (!tileData?.item && !tileData?.onInteract) {
     messages.push({ text: 'There\'s nothing to interact with here.', type: 'system' });
-    return { state, messages };
+    return { state, messages, turnConsumed: false };
   }
 
   // Visibility Check
   if (!isTileVisible(tileData, state, 'interaction')) {
     messages.push({ text: 'There\'s nothing to interact with here.', type: 'system' });
-    return { state, messages };
+    return { state, messages, turnConsumed: false };
   }
 
   // Condition Check (Gate interactions behind items/flags/abilities)
@@ -1501,7 +1575,7 @@ function handleInteract(state, target, messages, globalItems = {}) {
         text: failMessage || 'You can\'t do that right now.', 
         type: 'warning' 
       });
-      return { state, messages };
+      return { state, messages, turnConsumed: false };
     }
   }
 
@@ -1514,7 +1588,7 @@ function handleInteract(state, target, messages, globalItems = {}) {
   
   if (state.stateFlags[flagKey] && isCollectable) {
     messages.push({ text: tileData.item?.opened_description || 'Already searched.', type: 'system' });
-    return { state, messages };
+    return { state, messages, turnConsumed: false };
   }
 
   if (tileData.revealMessage) {
@@ -1597,8 +1671,74 @@ function handleInteract(state, target, messages, globalItems = {}) {
     } else if (tileData.item.onCollect) {
        messages.push({ text: tileData.item.onCollect, type: 'narrative' });
     }
+
+    // Teach players the first time they collect a Wild Potato that potatoes restore 5 HP
+    if (
+      itemToCollect &&
+      (itemToCollect.itemId === 'food_potato' || itemToCollect.name === 'Wild Potato') &&
+      !newState.stateFlags.taught_potato_heal
+    ) {
+      newState.stateFlags = { ...newState.stateFlags, taught_potato_heal: true };
+      messages.push({
+        text: "💡 Tip: Eating a Wild Potato restores 5 HP! Tap 🎒 Use Item (or type 'use Wild Potato') whenever Fred is hurt. (Only the rare Ultra Golden Potato restores full HP!)",
+        type: 'hint'
+      });
+    }
   }
   return { state: newState, messages };
+}
+
+/**
+ * Check whether an NPC on `npcKey` currently has another unlocked dialogue stage
+ * waiting if the player uses TALK again (e.g. Great Mic stages 3->6, Freddista, Willy).
+ */
+export function hasMoreDialogue(state, npcKey) {
+  if (!state?.room || !npcKey) return false;
+  const tileData = getTileData(state.room, npcKey);
+  if (!tileData?.npc || !isTileVisible(tileData, state, 'interaction')) return false;
+  const dialogueStages = tileData.npc.dialogue;
+  if (!dialogueStages || dialogueStages.length <= 1) return false;
+
+  const stateFlags = state.stateFlags || {};
+  const checkStageConditions = (stage) => {
+    const hasRequiresFlag = !stage.requiresFlag || Boolean(stateFlags[stage.requiresFlag]);
+    const hasCondFlag = !stage.conditions?.requiredFlag || (
+      stage.conditions.requiredFlag.startsWith('!')
+        ? !stateFlags[stage.conditions.requiredFlag.substring(1)]
+        : Boolean(stateFlags[stage.conditions.requiredFlag])
+    );
+    return hasRequiresFlag && hasCondFlag;
+  };
+
+  let nextLimit = state.npcStages?.[npcKey] || 0;
+  // Skip stages marked skipIfFailed whose conditions aren't met
+  while (nextLimit < dialogueStages.length) {
+    const stage = dialogueStages[nextLimit];
+    if (stage.skipIfFailed && !checkStageConditions(stage)) {
+      nextLimit++;
+      continue;
+    }
+    break;
+  }
+
+  if (nextLimit <= 0 || nextLimit >= dialogueStages.length) return false;
+
+  const prevStage = dialogueStages[nextLimit - 1];
+  if (prevStage?.requiresScream) return false;
+
+  const nextStage = dialogueStages[nextLimit];
+  if (!nextStage || !checkStageConditions(nextStage)) return false;
+
+  // Don't prompt on a pure epilogue final stage that has no reward/flag/hint unless earlier progression is still pending
+  const isFinalIdleLine =
+    nextLimit === dialogueStages.length - 1 &&
+    !nextStage.onComplete &&
+    !nextStage.givesItem &&
+    !nextStage.setFlag &&
+    !nextStage.hint &&
+    !nextStage.requiresScream;
+
+  return !isFinalIdleLine;
 }
 
 function handleTalk(state, messages, globalItems = {}) {
@@ -1607,13 +1747,13 @@ function handleTalk(state, messages, globalItems = {}) {
 
   if (!tileData?.npc) {
     messages.push({ text: 'There\'s nobody here to talk to.', type: 'system' });
-    return { state, messages };
+    return { state, messages, turnConsumed: false };
   }
 
   // Visibility Check
   if (!isTileVisible(tileData, state, 'interaction')) {
     messages.push({ text: 'There\'s nobody here to talk to.', type: 'system' });
-    return { state, messages };
+    return { state, messages, turnConsumed: false };
   }
 
   const npcData = tileData.npc;
@@ -1754,13 +1894,24 @@ function handleTalk(state, messages, globalItems = {}) {
     finalFlags[bestStage.setFlag] = true;
   }
 
+  const updatedState = {
+    ...state,
+    inventory: finalInventory,
+    stateFlags: finalFlags,
+    npcStages: finalNpcStages,
+  };
+
+  // Prompt the player to keep talking when more unlocked dialogue stages remain
+  if (!bestStage.requiresScream && hasMoreDialogue(updatedState, npcKey)) {
+    const npcName = npcData.name || tileData.name || 'They';
+    messages.push({
+      text: `💬 ${npcName} has more to say — use TALK again to keep talking!`,
+      type: 'hint',
+    });
+  }
+
   return {
-    state: {
-      ...state,
-      inventory: finalInventory,
-      stateFlags: finalFlags,
-      npcStages: finalNpcStages,
-    },
+    state: updatedState,
     messages
   };
 }
@@ -1941,6 +2092,14 @@ function handleScream(state, messages, globalItems = {}) {
       };
 
       messages.push({ text: getNPCDialogue(tileData.npc, nextStageIdx), type: 'dialogue', speaker: tileData.npc.name || tileData.npc.id || tileData.name });
+
+      if (hasMoreDialogue(newState, npcKey)) {
+        const npcName = tileData.npc.name || tileData.name || 'They';
+        messages.push({
+          text: `💬 ${npcName} has more to say — use TALK to keep talking!`,
+          type: 'hint',
+        });
+      }
     }
   }
 
@@ -1948,14 +2107,22 @@ function handleScream(state, messages, globalItems = {}) {
 }
 
 export function handleStare(state, direction, messages, globalItems = {}) {
-  if (state.activeCharacter !== 'freddista') {
-    messages.push({ text: "Only Freddista has the terrifying killing stare ability!", type: 'warning' });
-    return { state, messages };
+  const isAdventureFreddista = state.activeCharacter === 'freddista';
+  const isStoryCompanionFreddista = !state.generatedWorld && Boolean(state.stateFlags?.freddista_joined);
+
+  if (!isAdventureFreddista && !isStoryCompanionFreddista) {
+    messages.push({
+      text: state.generatedWorld
+        ? "Only Freddista has the terrifying killing stare ability!"
+        : "Only Freddista has the Petrifying Stare! Find her in the Shoelace Forest to unlock it (or play as Freddista in Adventure Mode).",
+      type: 'warning'
+    });
+    return { state, messages, turnConsumed: false };
   }
 
   if (!direction || !DIR_VECTORS[direction]) {
-    messages.push({ text: "Stare where? Choose a direction: north, south, east, or west (e.g. 'stare north').", type: 'system' });
-    return { state, messages };
+    messages.push({ text: "Stare where? Choose a direction: north, south, east, or west (e.g. 'stare north' or 'stare n').", type: 'system' });
+    return { state, messages, turnConsumed: false };
   }
 
   messages.push({ text: `👁️ Freddista narrows her heavy boots' eyelets, unleashing a piercing, petrifying glare ${direction}!`, type: 'scream' });
@@ -1963,11 +2130,12 @@ export function handleStare(state, direction, messages, globalItems = {}) {
   let newState = { ...state };
   if (!newState.enemyHP) newState.enemyHP = {};
 
-  const range = state.characterLevel || 1;
-  const dmg = 2 * range;
+  const range = isAdventureFreddista ? (state.characterLevel || 1) : 2;
+  const dmg = isAdventureFreddista ? 2 * range : 2;
   const { dx, dy } = DIR_VECTORS[direction];
 
   let hitTarget = false;
+  const actedEnemyIds = [];
 
   for (let step = 1; step <= range; step++) {
     const tx = state.playerPosition.x + dx * step;
@@ -1977,22 +2145,25 @@ export function handleStare(state, direction, messages, globalItems = {}) {
     if (ty < 0 || ty >= state.room.grid.length || tx < 0 || tx >= state.room.grid[0].length) break;
 
     const tileType = getTileAt(state.room, tx, ty);
-    if (tileType === 'wall') {
+    const tileData = getTileData(state.room, tileType);
+    if (tileType === 'wall' || (tileData && tileData.passable === false && !tileData.enemy)) {
       messages.push({ text: "Your stare hits a solid wall, leaving scorch marks on the plaster.", type: 'narrative' });
       break;
     }
 
-    // Check for enemy at (tx, ty)
-    const enemy = state.entities.find(e => e.x === tx && e.y === ty && !newState.stateFlags[`${e.id}_defeated`]);
+    // Check for dynamic enemy entity at (tx, ty)
+    const enemy = (state.entities || []).find(e => e.x === tx && e.y === ty && !newState.stateFlags[`${e.id}_defeated`]);
     if (enemy) {
       const enemyKey = enemy.id;
+      const maxHP = enemy.maxHP ?? enemy.hp;
       const currentHP = newState.enemyHP[enemyKey] ?? enemy.hp;
       const nextHP = Math.max(0, currentHP - dmg);
       
       newState.enemyHP = { ...newState.enemyHP, [enemyKey]: nextHP };
       hitTarget = true;
+      actedEnemyIds.push(enemyKey);
 
-      messages.push({ text: `⚡ Direct hit! Your petrifying gaze strikes the ${formatEntityName(enemy.name)}, dealing ${dmg} damage!`, type: 'danger' });
+      messages.push({ text: `⚡ Direct hit! Your petrifying gaze strikes ${formatEntityName(enemy.name)}, dealing ${dmg} damage! (${nextHP}/${maxHP} HP remaining)`, type: 'danger' });
 
       if (nextHP <= 0) {
         newState.stateFlags = { ...newState.stateFlags, [`${enemyKey}_defeated`]: true };
@@ -2005,9 +2176,36 @@ export function handleStare(state, direction, messages, globalItems = {}) {
           messages.push({ text: `💎 You looted: ${lootItem.name}!`, type: 'loot' });
         }
       } else {
-        messages.push({ text: `The ${formatEntityName(enemy.name)} stands frozen in absolute terror, stunned!`, type: 'narrative' });
+        messages.push({ text: `${formatEntityName(enemy.name, true)} stands frozen in absolute terror, stunned!`, type: 'narrative' });
       }
       break; // Stare stops at the first enemy hit
+    }
+
+    // Also check for static enemy tiles in Story Mode
+    const staticDefeatKey = tileType ? `${tileType.replace(/^enemy_/, '')}_defeated` : null;
+    if (tileData?.enemy && staticDefeatKey && !newState.stateFlags[staticDefeatKey]) {
+      const maxHP = tileData.enemy.maxHP ?? tileData.enemy.hp;
+      const currentHP = newState.enemyHP[tileType] ?? tileData.enemy.hp;
+      const nextHP = Math.max(0, currentHP - dmg);
+
+      newState.enemyHP = { ...newState.enemyHP, [tileType]: nextHP };
+      hitTarget = true;
+
+      messages.push({ text: `⚡ Direct hit! Freddista's petrifying gaze strikes ${formatEntityName(tileData.enemy.name)}, dealing ${dmg} damage! (${nextHP}/${maxHP} HP remaining)`, type: 'danger' });
+
+      if (nextHP <= 0) {
+        newState.stateFlags = { ...newState.stateFlags, [staticDefeatKey]: true };
+        messages.push({ text: describeEnemyDefeated(tileData.enemy), type: 'loot' });
+
+        if (tileData.enemy.loot && globalItems[tileData.enemy.loot]) {
+          const lootItem = { ...globalItems[tileData.enemy.loot], itemId: tileData.enemy.loot };
+          newState.inventory = [...newState.inventory, lootItem];
+          messages.push({ text: `💎 You looted: ${lootItem.name}!`, type: 'loot' });
+        }
+      } else {
+        messages.push({ text: `${formatEntityName(tileData.enemy.name, true)} freezes under Freddista's intense glare!`, type: 'narrative' });
+      }
+      break;
     }
   }
 
@@ -2015,18 +2213,26 @@ export function handleStare(state, direction, messages, globalItems = {}) {
     messages.push({ text: "Your gaze pierces the empty air, but nothing stands in its path.", type: 'narrative' });
   }
 
-  return { state: newState, messages };
+  return { state: newState, messages, actedEnemyIds };
 }
 
 export function handleDeduce(state, messages) {
-  if (state.activeCharacter !== 'willy') {
-    messages.push({ text: "Only Willy the Waffle has the deductive intelligence of an expired detective!", type: 'warning' });
-    return { state, messages };
+  const isAdventureWilly = state.activeCharacter === 'willy';
+  const isStoryCompanionWilly = !state.generatedWorld && Boolean(state.stateFlags?.willy_joined);
+
+  if (!isAdventureWilly && !isStoryCompanionWilly) {
+    messages.push({
+      text: state.generatedWorld
+        ? "Only Willy the Waffle has the deductive intelligence of an expired detective!"
+        : "Only Willy the Waffle has the Deduce ability! Recruit him at Breakfastopia Gates to unlock it (or play as Willy in Adventure Mode).",
+      type: 'warning'
+    });
+    return { state, messages, turnConsumed: false };
   }
 
   messages.push({ text: "🕵️‍♂️ Willy adjusts his spectacles, pulls out his trusty magnifying glass, and begins scanning the area for clues...", type: 'scream' });
 
-  const lvl = state.characterLevel || 1;
+  const lvl = isAdventureWilly ? (state.characterLevel || 1) : 2;
   const adjacent = getAdjacentTiles(state);
 
   messages.push({ text: "--- DEDUCTIVE ANALYSIS: SURROUNDINGS ---", type: 'system' });
@@ -2039,19 +2245,20 @@ export function handleDeduce(state, messages) {
     // Check for chest/items
     const containerOpened = state.stateFlags[`room_${state.room.room_id}_tile_${tileType}_x${adj.pos.x}_y${adj.pos.y}_opened`] || state.stateFlags[`room_${state.room.room_id}_tile_${tileType}_opened`];
     if (tileData?.item && !containerOpened) {
-      messages.push({ text: `🔍 Clue: There is an unopened container containing a ${tileData.item.name} at coordinates (${adj.pos.x}, ${adj.pos.y}).`, type: 'loot' });
+      const itemLabel = tileData.item.name || tileData.item.contains?.name || tileData.name || 'something useful';
+      messages.push({ text: `🔍 Clue: There is an unopened spot containing ${itemLabel} at coordinates (${adj.pos.x}, ${adj.pos.y}).`, type: 'loot' });
       foundClues = true;
     }
     
     // Check for exit
-    if (tileType.startsWith('exit_')) {
+    if (tileType.startsWith('exit_') || tileData?.targetRoomId) {
       messages.push({ text: `🔍 Clue: A traversable exit winds towards the ${tileType.replace('exit_', '')} at (${adj.pos.x}, ${adj.pos.y}).`, type: 'narrative' });
       foundClues = true;
     }
   });
 
   // Check for adjacent enemies
-  state.entities.forEach(entity => {
+  (state.entities || []).forEach(entity => {
     const isDefeated = state.stateFlags[`${entity.id}_defeated`];
     if (!isDefeated) {
       const dist = Math.abs(entity.x - state.playerPosition.x) + Math.abs(entity.y - state.playerPosition.y);
@@ -2066,21 +2273,22 @@ export function handleDeduce(state, messages) {
     messages.push({ text: "No immediate adjacent clues or hazards detected.", type: 'narrative' });
   }
 
-  // Level 2: Reveal Enemy details
+  // Level 2 (and Story Mode companion): Reveal Enemy details
   if (lvl >= 2) {
     messages.push({ text: "--- DETECTIVE ANALYSIS: HOSTILE INTEL ---", type: 'system' });
-    let activeEnemies = state.entities.filter(e => !state.stateFlags[`${e.id}_defeated`]);
+    let activeEnemies = (state.entities || []).filter(e => !state.stateFlags[`${e.id}_defeated`]);
     if (activeEnemies.length === 0) {
       messages.push({ text: "Area secure. No hostiles detected in the room.", type: 'narrative' });
     } else {
       activeEnemies.forEach(enemy => {
-        const currentHP = state.enemyHP[enemy.id] ?? enemy.hp;
-        messages.push({ text: `👾 ${enemy.name}: HP: ${currentHP}/${enemy.maxHP} // Weakness: Vulnerable to physical whacks and starchy shockwaves.`, type: 'danger' });
+        const currentHP = state.enemyHP?.[enemy.id] ?? enemy.hp;
+        const maxHP = enemy.maxHP ?? enemy.hp;
+        messages.push({ text: `👾 ${enemy.name}: HP: ${currentHP}/${maxHP} // Weakness: Vulnerable to physical whacks and starchy shockwaves.`, type: 'danger' });
       });
     }
   }
 
-  // Level 3: Reveal Victory Room location
+  // Level 3: Reveal Victory Room location (Adventure Mode)
   if (lvl >= 3) {
     messages.push({ text: "--- ULTIMATE DEDUCTION: ESCAPE PATHWAY ---", type: 'system' });
     if (state.generatedWorld) {
@@ -2096,7 +2304,7 @@ export function handleDeduce(state, messages) {
     }
   }
 
-  return { state: state, messages };
+  return { state: state, messages, turnConsumed: false };
 }
 
 function handleAttack(state, messages, globalItems = {}) {
@@ -2108,7 +2316,7 @@ function handleAttack(state, messages, globalItems = {}) {
 
   if (!tileData?.enemy && !entityEnemy) {
     messages.push({ text: 'There\'s nothing to attack here. Save your energy.', type: 'system' });
-    return { state, messages };
+    return { state, messages, turnConsumed: false };
   }
 
   const target = entityEnemy || tileData.enemy;
@@ -2117,7 +2325,7 @@ function handleAttack(state, messages, globalItems = {}) {
 
   if (state.stateFlags[defeatKey]) {
     messages.push({ text: 'The enemy is already defeated. Move along.', type: 'system' });
-    return { state, messages };
+    return { state, messages, turnConsumed: false };
   }
 
   const enemyKey = entityEnemy ? entityEnemy.id : tileType;
@@ -2128,14 +2336,16 @@ function handleAttack(state, messages, globalItems = {}) {
     playerDamage = 2;
   }
   
-  const newEnemyHP = currentHP - playerDamage;
+  const newEnemyHP = Math.max(0, currentHP - playerDamage);
 
-  messages.push({ text: describeAttack(target, playerDamage), type: 'narrative' });
+  messages.push({ text: describeAttack(target, playerDamage, newEnemyHP), type: 'narrative' });
 
   let newState = {
     ...state,
     enemyHP: { ...state.enemyHP, [enemyKey]: newEnemyHP },
   };
+
+  const actedEnemyIds = entityEnemy ? [entityEnemy.id] : [];
 
   if (newEnemyHP <= 0) {
     messages.push({ text: describeEnemyDefeated(target), type: 'loot' });
@@ -2152,12 +2362,12 @@ function handleAttack(state, messages, globalItems = {}) {
       stateFlags: { ...newState.stateFlags, [defeatKey]: true },
     };
   } else {
-    // Enemy counter-attacks
-    modifyPlayerHP(state, -target.damage, messages);
+    // Enemy counter-attacks (mutating newState so HP change persists; actedEnemyIds prevents double attack)
+    modifyPlayerHP(newState, -target.damage, messages);
     messages.push({ text: describeEnemyAttacks(target), type: 'danger' });
   }
 
-  return { state: newState, messages };
+  return { state: newState, messages, actedEnemyIds };
 }
 
 function handleInventory(state, messages) {
@@ -2190,24 +2400,34 @@ function handleInventory(state, messages) {
 function handleUse(state, itemTarget, messages, globalItems = {}) {
   if (!itemTarget) {
     messages.push({ text: 'Use what? Try: use <item>', type: 'system' });
-    return { state, messages };
+    return { state, messages, turnConsumed: false };
   }
 
-  // Find item in inventory
-  const itemIndex = state.inventory.findIndex(i => 
-    i.name.toLowerCase().includes(itemTarget.toLowerCase()) ||
-    i.type.toLowerCase() === itemTarget.toLowerCase()
-  );
+  // Find item in inventory (accepts human name, itemId, underscore/space normalized forms, or item type)
+  const rawQuery = itemTarget.toLowerCase().trim();
+  const normalizedQuery = rawQuery.replace(/_/g, ' ');
+  const itemIndex = state.inventory.findIndex(i => {
+    const nameLower = (i.name || '').toLowerCase();
+    const idLower = (i.itemId || '').toLowerCase();
+    const idSpaced = idLower.replace(/_/g, ' ');
+    const typeLower = (i.type || '').toLowerCase();
+    return (
+      nameLower.includes(rawQuery) ||
+      nameLower.includes(normalizedQuery) ||
+      (idLower && (idLower === rawQuery || idLower.includes(rawQuery) || idSpaced.includes(normalizedQuery))) ||
+      typeLower === rawQuery
+    );
+  });
 
   if (itemIndex === -1) {
     messages.push({ text: `You don't have a "${itemTarget}" in your inventory.`, type: 'system' });
-    return { state, messages };
+    return { state, messages, turnConsumed: false };
   }
 
   const item = state.inventory[itemIndex];
   if (!item.onUse) {
     messages.push({ text: `You can't think of a way to use ${formatEntityName(item.name)} right now.`, type: 'system' });
-    return { state, messages };
+    return { state, messages, turnConsumed: false };
   }
 
   const { action, value, target, flagSet, successMessage, failureMessage, consume } = item.onUse;
@@ -2352,9 +2572,10 @@ function handleUse(state, itemTarget, messages, globalItems = {}) {
         // Deal damage if it's a standard enemy with HP
         if (!targetEntity.isNpc && targetEntity.hp !== undefined) {
           const enemyKeyName = targetEntity.id;
+          const maxHpVal = targetEntity.maxHP ?? targetEntity.hp;
           const currentHpVal = state.enemyHP[enemyKeyName] ?? targetEntity.hp;
           const dmgVal = value || 1;
-          const nextHpVal = currentHpVal - dmgVal;
+          const nextHpVal = Math.max(0, currentHpVal - dmgVal);
           newState.enemyHP = { ...newState.enemyHP, [enemyKeyName]: nextHpVal };
           
           if (nextHpVal <= 0) {
@@ -2367,6 +2588,11 @@ function handleUse(state, itemTarget, messages, globalItems = {}) {
               newState.inventory = [...newState.inventory, lootItem];
               messages.push({ text: `💎 You looted: ${lootItem.name}!`, type: 'loot' });
             }
+          } else {
+            messages.push({
+              text: `${formatEntityName(targetEntity.name, true)} takes ${dmgVal} damage! (${nextHpVal}/${maxHpVal} HP remaining)`,
+              type: 'narrative'
+            });
           }
         }
 
@@ -2390,16 +2616,16 @@ function handleUse(state, itemTarget, messages, globalItems = {}) {
     newState.inventory = state.inventory.filter((_, i) => i !== itemIndex);
   }
 
-  return { state: newState, messages };
+  return { state: newState, messages, turnConsumed: usedSuccessfully };
 }
 
 function handleHelp(state, messages) {
-  const lines = getHelpText().map(h => `  ${h.cmd.padEnd(24)} ${h.desc}`);
+  const lines = getHelpText(state).map(h => `  ${h.cmd.padEnd(24)} ${h.desc}`);
   messages.push({
     text: `Available Commands:\n${lines.join('\n')}`,
     type: 'system'
   });
-  return { state, messages };
+  return { state, messages, turnConsumed: false };
 }
 
 // ── Enemy Combat Logic ────────────────────────────────
@@ -2462,6 +2688,16 @@ export function getAvailableActions(state) {
     actions.push('deduce');
   }
 
+  // Story Mode companion abilities once recruited
+  if (!state.generatedWorld) {
+    if (state.stateFlags?.freddista_joined && !actions.includes('stare')) {
+      actions.push('stare');
+    }
+    if (state.stateFlags?.willy_joined && !actions.includes('deduce')) {
+      actions.push('deduce');
+    }
+  }
+
   // Context-specific custom actions
   if (state.room?.room_id === 'lava_chasms') {
     actions.push('lah');
@@ -2473,11 +2709,12 @@ export function getAvailableActions(state) {
   // Check for entities at current position
   const entityEnemy = state.entities.find(e => e.x === state.playerPosition.x && e.y === state.playerPosition.y && !state.stateFlags[`${e.id}_defeated`]);
 
-  if (tileData?.npc) actions.push('talk');
-  if (tileData?.npc?.trades) actions.push('trade');
+  const tileVisibleForInteraction = isTileVisible(tileData, state, 'interaction');
+  if (tileData?.npc && tileVisibleForInteraction) actions.push('talk');
+  if (tileData?.npc?.trades && tileVisibleForInteraction) actions.push('trade');
   const hasInteract = tileData?.item || tileData?.onInteract || tileData?.interactionVerb;
   const isOpened = state.stateFlags[`room_${state.room.room_id}_tile_${tileType}_x${state.playerPosition.x}_y${state.playerPosition.y}_opened`];
-  if (hasInteract && (!tileData?.item || !isOpened)) actions.push('interact');
+  if (hasInteract && tileVisibleForInteraction && (!tileData?.item || !isOpened)) actions.push('interact');
   if ((tileData?.enemy && !state.stateFlags[`${tileType.replace(/^enemy_/, '')}_defeated`]) || entityEnemy) {
     actions.push('attack');
   }

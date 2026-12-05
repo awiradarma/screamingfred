@@ -167,7 +167,7 @@
             "conditions": {
               "requiredFlag": "sat_in_chair"
             },
-            "hint": "Move next to Barry and type 'use tool_magnifying_glass' or open your inventory and use the Magnifying Glass.",
+            "hint": "Move next to Barry and type 'use Magnifying Glass' or tap Use Item and pick the Magnifying Glass.",
             "skipIfFailed": true
           },
           {

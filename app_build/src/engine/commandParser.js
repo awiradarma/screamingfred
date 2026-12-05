@@ -48,10 +48,10 @@ export function parseCommand(rawInput) {
   // Resolve the action
   const action = ACTION_ALIASES[firstWord] || 'unknown';
 
-  // If it's a move command, resolve the direction target
-  if (action === 'move' && rest) {
+  // If it's a move or stare command, resolve the direction target
+  if ((action === 'move' || action === 'stare') && rest) {
     const dir = DIRECTION_ALIASES[rest];
-    return { action: 'move', target: dir || rest, raw };
+    return { action, target: dir || rest, raw };
   }
 
   return { action, target: rest, raw };
@@ -59,9 +59,11 @@ export function parseCommand(rawInput) {
 
 /**
  * Returns the list of available commands with descriptions for the help screen.
+ * When `state` is provided, hides character-specific abilities (`stare`, `deduce`)
+ * until they are actually usable (companion recruited in Story Mode or active in Adventure Mode).
  */
-export function getHelpText() {
-  return [
+export function getHelpText(state = null) {
+  const baseCommands = [
     { cmd: 'look / l',               desc: 'Examine your current surroundings' },
     { cmd: 'move <dir> / n/s/e/w',   desc: 'Move north, south, east, or west' },
     { cmd: 'interact <object>',      desc: 'Interact with an object on your tile' },
@@ -70,8 +72,32 @@ export function getHelpText() {
     { cmd: 'scream',                 desc: 'Use Fred\'s Sonic Scream ability' },
     { cmd: 'attack',                 desc: 'Attack an enemy on your tile' },
     { cmd: 'inventory / i',          desc: 'Check your inventory' },
-    { cmd: 'stare <dir>',            desc: 'Freddista\'s line stare (Adventure only)' },
-    { cmd: 'deduce',                 desc: 'Willy\'s path deduction (Adventure only)' },
-    { cmd: 'help / ?',               desc: 'Show this help message' },
   ];
+
+  const canUseStare = !state
+    || state.activeCharacter === 'freddista'
+    || (!state.generatedWorld && Boolean(state.stateFlags?.freddista_joined));
+  const canUseDeduce = !state
+    || state.activeCharacter === 'willy'
+    || (!state.generatedWorld && Boolean(state.stateFlags?.willy_joined));
+
+  if (canUseStare) {
+    baseCommands.push({
+      cmd: 'stare <dir>',
+      desc: state?.generatedWorld
+        ? 'Freddista\'s directional petrifying stare'
+        : 'Call on Freddista\'s directional petrifying stare (e.g. stare north)',
+    });
+  }
+  if (canUseDeduce) {
+    baseCommands.push({
+      cmd: 'deduce',
+      desc: state?.generatedWorld
+        ? 'Willy\'s clue & room deduction scan'
+        : 'Ask Willy to scan the room for clues, items, and enemies',
+    });
+  }
+
+  baseCommands.push({ cmd: 'help / ?', desc: 'Show this help message' });
+  return baseCommands;
 }

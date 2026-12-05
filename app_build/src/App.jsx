@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import './App.css';
 import ChatLog from './components/ChatLog';
 import CommandInput from './components/CommandInput';
+import QuickActionBar from './components/QuickActionBar';
 import GridViewer from './components/GridViewer';
 import PlayerHUD from './components/PlayerHUD';
 import MobileController from './components/MobileController';
@@ -17,10 +18,15 @@ import RunSummaryOverlay from './components/RunSummaryOverlay';
 export default function App() {
   const {
     gameState, gameLog, isGameStarted,
-    initGame, resetGame, submitCommand,
-    activeView, setView, isAdmin, activeMode
+    initGame, resetGame, retryFromCheckpoint, submitCommand,
+    activeView, setView, isAdmin, activeMode, setMenuOpen
   } = useStore();
   const [showRestartConfirm, setShowRestartConfirm] = React.useState(false);
+
+  useEffect(() => {
+    setMenuOpen('restart_modal', showRestartConfirm);
+    return () => setMenuOpen('restart_modal', false);
+  }, [showRestartConfirm, setMenuOpen]);
 
   useEffect(() => {
     window.useStore = useStore;
@@ -207,6 +213,34 @@ export default function App() {
       <main className="game-layout">
         <section className="panel-chat">
           <ChatLog messages={gameLog} />
+          {isDefeated && activeMode === 'story' ? (
+            <div className="defeat-banner">
+              <div className="defeat-banner-text">
+                💀 <strong>Fred has fallen!</strong>
+                {gameState.checkpoint
+                  ? ` Ready to try again from "${gameState.checkpoint.label}" with full HP?`
+                  : ' Restart to begin a fresh run.'}
+              </div>
+              <div className="defeat-banner-actions">
+                {gameState.checkpoint && (
+                  <button
+                    className="defeat-retry-btn"
+                    onClick={() => retryFromCheckpoint()}
+                  >
+                    🔄 Retry from Checkpoint
+                  </button>
+                )}
+                <button
+                  className="defeat-restart-btn"
+                  onClick={() => setShowRestartConfirm(true)}
+                >
+                  🔁 Restart Game
+                </button>
+              </div>
+            </div>
+          ) : (
+            <QuickActionBar onSubmit={submitCommand} disabled={isDefeated} />
+          )}
           <CommandInput onSubmit={submitCommand} disabled={isDefeated} />
         </section>
 

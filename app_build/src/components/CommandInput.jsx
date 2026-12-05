@@ -11,6 +11,7 @@ export default function CommandInput({ onSubmit, disabled }) {
 
   const handleSubmit = useCallback((e) => {
     e.preventDefault();
+    if (disabled) return;
     const trimmed = value.trim();
     if (!trimmed) return;
 
@@ -18,7 +19,7 @@ export default function CommandInput({ onSubmit, disabled }) {
     setHistory(prev => [trimmed, ...prev].slice(0, 50));
     setHistoryIndex(-1);
     setValue('');
-  }, [value, onSubmit]);
+  }, [value, onSubmit, disabled]);
 
   const handleKeyDown = useCallback((e) => {
     if (e.key === 'ArrowUp') {
@@ -47,6 +48,8 @@ export default function CommandInput({ onSubmit, disabled }) {
     inputRef.current?.focus();
   }, []);
 
+  const isSendDisabled = disabled || !value.trim();
+
   return (
     <form className="command-input-form" onSubmit={handleSubmit}>
       <span className="command-prompt">&gt;</span>
@@ -63,6 +66,33 @@ export default function CommandInput({ onSubmit, disabled }) {
         spellCheck="false"
         autoFocus
       />
+      <button
+        type="submit"
+        className="command-send-btn"
+        disabled={isSendDisabled}
+        aria-label="Send command"
+        style={{
+          marginLeft: '8px',
+          minHeight: '36px',
+          minWidth: '64px',
+          padding: '6px 14px',
+          borderRadius: '6px',
+          border: `1px solid ${isSendDisabled ? 'rgba(255, 255, 255, 0.14)' : 'var(--accent-cyan)'}`,
+          background: isSendDisabled ? 'rgba(255, 255, 255, 0.04)' : 'rgba(0, 229, 255, 0.18)',
+          color: isSendDisabled ? 'var(--text-muted)' : 'var(--accent-cyan)',
+          fontFamily: 'var(--font-display)',
+          fontSize: '0.85rem',
+          fontWeight: 700,
+          letterSpacing: '0.03em',
+          cursor: isSendDisabled ? 'not-allowed' : 'pointer',
+          opacity: isSendDisabled ? 0.55 : 1,
+          flexShrink: 0,
+          touchAction: 'manipulation',
+          transition: 'background 0.15s ease, color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease',
+        }}
+      >
+        Send
+      </button>
     </form>
   );
 }

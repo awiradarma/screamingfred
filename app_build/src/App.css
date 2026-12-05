@@ -974,3 +974,83 @@
   from { transform: translateY(20px); opacity: 0; }
   to { transform: translateY(0); opacity: 1; }
 }
+
+/* ── Defeat & Checkpoint Retry Banner ────────── */
+.defeat-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  margin-bottom: 8px;
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.5);
+  border-radius: var(--radius-md);
+  color: var(--text-bright);
+}
+
+.defeat-banner-text {
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+
+.defeat-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.defeat-retry-btn,
+.defeat-restart-btn {
+  padding: 10px 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.9rem;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+
+.defeat-retry-btn {
+  background: var(--accent-cyan);
+  color: #06131f;
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.35);
+}
+
+.defeat-restart-btn {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-bright);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.defeat-retry-btn:active,
+.defeat-restart-btn:active {
+  transform: scale(0.96);
+}
+
+/* ── Command Input Touch Send Button ─────────── */
+.command-send-btn {
+  padding: 6px 14px;
+  min-height: 36px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent-cyan);
+  background: rgba(0, 229, 255, 0.15);
+  color: var(--accent-cyan);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.85rem;
+  cursor: pointer;
+  touch-action: manipulation;
+  flex-shrink: 0;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.command-send-btn:hover:not(:disabled) {
+  background: rgba(0, 229, 255, 0.28);
+}
+
+.command-send-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}

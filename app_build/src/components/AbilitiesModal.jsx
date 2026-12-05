@@ -1,10 +1,19 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { useStore, CONQUEST_REWARDS } from '../store/useStore';
 import './AbilitiesModal.css';
 
-const AbilitiesModal = ({ onClose }) => {
+const AbilitiesModal = ({ onClose, isOpen = true }) => {
   const activeAbilities = useStore((state) => state.gameState?.abilities || []);
   const statusEffects = useStore((state) => state.gameState?.activeEffects || []);
+
+  useEffect(() => {
+    useStore.getState().setMenuOpen?.('abilities_modal', Boolean(isOpen));
+    return () => {
+      useStore.getState().setMenuOpen?.('abilities_modal', false);
+    };
+  }, [isOpen]);
+
+  if (!isOpen) return null;
 
   // Stop click from closing modal if clicking inside the modal content
   const handleContentClick = (e) => {

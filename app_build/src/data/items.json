@@ -32,13 +32,13 @@
   },
   "food_potato": {
     "name": "Wild Potato",
-    "description": "A fresh potato found in the forest. Delicious and restorative.",
+    "description": "A fresh potato found in the wild. Delicious and restores 5 HP.",
     "type": "food",
     "onUse": {
       "action": "heal",
       "value": 5,
       "consume": true,
-      "successMessage": "You devour the Wild Potato. Your HP is fully restored!"
+      "successMessage": "You devour the Wild Potato. Delicious! +5 HP restored!"
     }
   },
   "weapon_stick": {
@@ -81,13 +81,13 @@
   },
   "food_ultra_potato": {
     "name": "Ultra Golden Potato",
-    "description": "A radiant, golden potato that hums with starchy energy. It looks far too precious to eat, but Fred's stomach says otherwise.",
+    "description": "A radiant, golden potato that hums with starchy energy. Fully restores HP and boosts Max HP to 50!",
     "type": "food",
     "onUse": {
       "action": "heal",
       "value": 50,
       "consume": true,
-      "successMessage": "You consume the Ultra Golden Potato. A surge of pure, starchy energy flows through you! Your HP is boosted to 50!"
+      "successMessage": "You consume the Ultra Golden Potato. Pure starchy energy surges through you — HP fully restored and Max HP boosted to 50!"
     }
   },
   "tool_magnifying_glass": {

@@ -185,13 +185,67 @@ export default function GridViewer({ grid, playerPosition, stateFlags, entities,
                   if (isBlind && !isPlayer) {
                     config = { icon: '🌫️', label: 'Memory Fog', className: 'tile-hidden' };
                   }
-                  const cellEntities = isBlind ? [] : (entities || []).filter(e => e.x === x && e.y === y && !stateFlags[`${e.id}_defeated`]);
+                  const cellEntities = (isBlind && !isPlayer)
+                    ? []
+                    : (entities || []).filter(e => e.x === x && e.y === y && !stateFlags?.[`${e.id}_defeated`]);
+
+                  // Resolve live combatant HP for this tile (dynamic entity, static enemy, or combat NPC)
+                  const tileMeta = roomTiles?.[tileType];
+                  const isStaticVisible = (!isBlind || isPlayer) && isTileVisible(tileMeta, { stateFlags, abilities }, 'map');
+                  let combatant = null;
+
+                  const dynamicEntity = cellEntities[0];
+                  if (dynamicEntity && dynamicEntity.hp !== undefined) {
+                    const maxHp = dynamicEntity.maxHP ?? dynamicEntity.hp;
+                    const currentHp = enemyHP?.[dynamicEntity.id] ?? dynamicEntity.hp;
+                    if (maxHp > 0 && currentHp > 0) {
+                      combatant = {
+                        name: dynamicEntity.name || 'Enemy',
+                        currentHp,
+                        maxHp,
+                      };
+                    }
+                  } else if (
+                    isStaticVisible &&
+                    tileMeta?.enemy &&
+                    !stateFlags?.[`${tileType.replace(/^enemy_/, '')}_defeated`]
+                  ) {
+                    const maxHp = tileMeta.enemy.maxHP ?? tileMeta.enemy.hp;
+                    const currentHp = enemyHP?.[tileType] ?? tileMeta.enemy.hp;
+                    if (maxHp > 0 && currentHp > 0) {
+                      combatant = {
+                        name: tileMeta.enemy.name || tileMeta.name || config.label || 'Enemy',
+                        currentHp,
+                        maxHp,
+                      };
+                    }
+                  } else if (
+                    isStaticVisible &&
+                    tileMeta?.npc?.hp &&
+                    !stateFlags?.[`${tileType.replace(/^npc_/, '')}_defeated`]
+                  ) {
+                    const maxHp = tileMeta.npc.maxHP ?? tileMeta.npc.hp;
+                    const currentHp = enemyHP?.[tileType] ?? tileMeta.npc.hp;
+                    if (maxHp > 0 && currentHp > 0) {
+                      combatant = {
+                        name: tileMeta.npc.name || tileMeta.name || config.label || 'NPC',
+                        currentHp,
+                        maxHp,
+                      };
+                    }
+                  }
+
+                  const hpPct = combatant ? Math.max(0, Math.min(100, (combatant.currentHp / combatant.maxHp) * 100)) : 0;
+                  const hpBarColor = hpPct > 60 ? '#4ade80' : hpPct > 30 ? '#facc15' : '#ef4444';
+                  const cellTitle = combatant
+                    ? `(${x},${y}) ${combatant.name}: ${combatant.currentHp}/${combatant.maxHp} HP`
+                    : `(${x},${y}) ${config.label}`;
 
                   return (
                     <div
                       key={`${x}-${y}`}
                       className={`grid-cell ${config.className} ${isPlayer ? 'tile-player' : ''}`}
-                      title={`(${x},${y}) ${config.label}`}
+                      title={cellTitle}
                     >
                       {isPlayer ? (
                         <span className="player-marker">{charSymbol}</span>
@@ -200,24 +254,46 @@ export default function GridViewer({ grid, playerPosition, stateFlags, entities,
                       ) : (
                         <span className="tile-icon">{config.icon}</span>
                       )}
-                      {/* Enemy/NPC HP bar */}
-                      {(() => {
-                        const tileMeta = roomTiles?.[tileType];
-                        const npcHp = tileMeta?.npc?.hp;
-                        if (npcHp && !stateFlags[`${tileType.replace(/^npc_/, '')}_defeated`] && !stateFlags['barry_defeated']) {
-                          const currentHp = enemyHP?.[tileType] ?? npcHp;
-                          if (currentHp > 0) {
-                            const pct = Math.max(0, (currentHp / npcHp) * 100);
-                            const barColor = pct > 60 ? '#4ade80' : pct > 30 ? '#facc15' : '#ef4444';
-                            return (
-                              <div className="enemy-hp-bar" title={`${currentHp}/${npcHp} HP`}>
-                                <div className="enemy-hp-fill" style={{ width: `${pct}%`, background: barColor }} />
-                              </div>
-                            );
-                          }
-                        }
-                        return null;
-                      })()}
+                      {/* Enemy/NPC HP bar & numeric indicator (rendered even when player shares tile) */}
+                      {combatant && (
+                        <>
+                          <span
+                            className="enemy-hp-badge"
+                            title={`${combatant.name}: ${combatant.currentHp}/${combatant.maxHp} HP`}
+                            style={{
+                              position: 'absolute',
+                              top: '1px',
+                              right: '1px',
+                              padding: '0 2px',
+                              fontSize: '0.52rem',
+                              fontWeight: 700,
+                              lineHeight: 1.15,
+                              color: hpBarColor,
+                              background: 'rgba(10, 14, 23, 0.85)',
+                              borderRadius: '3px',
+                              border: `1px solid ${hpBarColor}`,
+                              pointerEvents: 'none',
+                              zIndex: 12,
+                            }}
+                          >
+                            {combatant.currentHp}/{combatant.maxHp}
+                          </span>
+                          <div
+                            className="enemy-hp-bar"
+                            title={`${combatant.name}: ${combatant.currentHp}/${combatant.maxHp} HP`}
+                            style={{
+                              height: '4px',
+                              background: 'rgba(0, 0, 0, 0.7)',
+                              zIndex: 12,
+                            }}
+                          >
+                            <div
+                              className="enemy-hp-fill"
+                              style={{ width: `${hpPct}%`, background: hpBarColor }}
+                            />
+                          </div>
+                        </>
+                      )}
                     </div>
                   );
                 })}

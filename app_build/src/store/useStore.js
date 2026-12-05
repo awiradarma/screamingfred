@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { initGameState, processCommand, getWelcomeMessages, getEnemyIdleAttacks } from '../engine/roomEngine.js';
-import { worldData, getRoomAt } from '../data/worldData.js';
+import { worldData, getRoomAt, getRoomData } from '../data/worldData.js';
 import { fetchWorldRooms } from '../firebase/worldPersistence.js';
 import { fetchItemRegistry, loadRegistryFromLocal, migrateStaticItems } from '../firebase/registryPersistence.js';
 import { savePlayerSession, loadPlayerSession, clearPlayerSession, verifyAdminSecret } from '../firebase/sessionPersistence.js';
@@ -14,6 +14,7 @@ import {
   tickActiveEffects,
   executeShopTrade,
   calculateAdventureRunRewards,
+  restoreFromCheckpoint,
 } from '../engine/gameRules.js';
 import { 
   playSynthSFX, 
@@ -131,6 +132,23 @@ export const useStore = create((set, get) => ({
   // UI / View State
   activeView: 'game',    // 'game' | 'world_map' | 'editor'
   isAdmin: false,        // admin mode toggled via /admin
+  openMenus: {},         // tracks open UI menus/modals to pause idle enemy attacks
+
+  setMenuOpen: (menuKey, isOpen) => {
+    set(state => {
+      const nextMenus = { ...state.openMenus };
+      if (isOpen) {
+        nextMenus[menuKey] = true;
+      } else {
+        delete nextMenus[menuKey];
+      }
+      return { openMenus: nextMenus };
+    });
+    // Reset the idle grace window when closing menus so players aren't immediately bitten
+    if (!isOpen) {
+      get().startIdleTimer();
+    }
+  },
 
   /**
    * Initialize the game. Checks for existing sessions first.
@@ -216,6 +234,7 @@ export const useStore = create((set, get) => ({
           discoveredRooms: session.discoveredRooms || [startRoom.world_coord || "15,15,0"],
           abilities: session.abilities || [],
           activeEffects: session.activeEffects || [],
+          checkpoint: session.checkpoint || null,
         };
         
         get().addMessage('Welcome back, Fred! Your progress has been restored.', 'system');
@@ -455,6 +474,11 @@ export const useStore = create((set, get) => ({
       return;
     }
 
+    if (normalized === 'retry' || normalized === 'checkpoint') {
+      await get().retryFromCheckpoint();
+      return;
+    }
+
     if (normalized === '/admin') {
       const { isAdmin } = get();
       if (!isAdmin) {
@@ -492,8 +516,11 @@ export const useStore = create((set, get) => ({
 
       // Guard: Prevent actions if player is dead
       if (gameState.playerHP <= 0) {
+        const retryHint = gameState.checkpoint
+          ? `Click "Retry from Checkpoint" (or type RETRY) to return to ${gameState.checkpoint.label}, or RESTART to start over.`
+          : "You are incapacitated! You must RESTART to continue.";
         const deadMsg = { 
-          text: "You are incapacitated! You must RESTART to continue.", 
+          text: retryHint, 
           type: "danger", 
           timestamp: Date.now() 
         };
@@ -569,7 +596,7 @@ export const useStore = create((set, get) => ({
   },
 
   /**
-   * Start or reset the idle timer.
+   * Start or reset the idle timer (15s grace period for younger readers).
    */
   startIdleTimer: () => {
     const { idleTimer, triggerIdleAttack } = get();
@@ -577,17 +604,25 @@ export const useStore = create((set, get) => ({
 
     const newTimer = setTimeout(() => {
       triggerIdleAttack();
-    }, 5000); // 5 seconds idle threshold
+    }, 15000); // 15 seconds idle threshold
 
     set({ idleTimer: newTimer });
   },
 
   /**
    * Trigger the idle attack logic from the engine.
+   * Automatically pauses while menus, shops, modals, or non-game views are open.
    */
   triggerIdleAttack: () => {
-    const { gameState, startIdleTimer } = get();
+    const { gameState, startIdleTimer, activeView, shopActive, openMenus } = get();
     if (!gameState || gameState.playerHP <= 0) return;
+
+    const anyMenuOpen = Boolean(shopActive) || activeView !== 'game' || Object.values(openMenus || {}).some(Boolean);
+    if (anyMenuOpen) {
+      // Keep polling gently without biting while the player is in a menu
+      startIdleTimer();
+      return;
+    }
 
     const idleResult = getEnemyIdleAttacks(gameState);
     let newState = idleResult.state;
@@ -615,6 +650,46 @@ export const useStore = create((set, get) => ({
 
     // Always restart the timer to allow for repeated attacks if still idle
     startIdleTimer();
+  },
+
+  /**
+   * Restore Story Mode state from the most recent checkpoint.
+   */
+  retryFromCheckpoint: async () => {
+    const { gameState, worldRooms } = get();
+    if (!gameState || !gameState.checkpoint) {
+      get().addMessage('No checkpoint saved yet! Keep exploring to reach a checkpoint.', 'warning');
+      return false;
+    }
+
+    const resolveRoom = (roomId, roomCoordinates) => {
+      if (roomCoordinates) {
+        const [sx, sy, sz] = roomCoordinates.replace(/[()]/g, '').split(',').map(s => parseInt(s.trim()));
+        const z = Number.isNaN(sz) ? 0 : sz;
+        const dynamicRoom = worldRooms[`${sx},${sy},${z}`] || worldRooms[`${sx},${sy}`];
+        if (dynamicRoom) return dynamicRoom;
+      }
+      return getRoomData(roomId) || worldData[roomId] || null;
+    };
+
+    const result = restoreFromCheckpoint(gameState, resolveRoom);
+    const timestamped = result.messages.map(m => ({ ...m, timestamp: Date.now() }));
+
+    if (!result.restored) {
+      set(state => ({ gameLog: [...state.gameLog, ...timestamped] }));
+      return false;
+    }
+
+    set(state => ({
+      gameState: result.state,
+      gameLog: [...state.gameLog, ...timestamped],
+      activeView: 'game',
+    }));
+
+    get().handleRoomBgmTransition(result.state.room);
+    await savePlayerSession(get());
+    get().startIdleTimer();
+    return true;
   },
 
   /**
@@ -663,6 +738,7 @@ export const useStore = create((set, get) => ({
         discoveredRooms: gameState.discoveredRooms || [],
         abilities: gameState.abilities || [],
         activeEffects: gameState.activeEffects || [],
+        checkpoint: gameState.checkpoint || null,
       } : null;
 
       // Hydrating Adventure Mode
@@ -702,6 +778,7 @@ export const useStore = create((set, get) => ({
           discoveredRooms: storySession.discoveredRooms || [],
           abilities: storySession.abilities || [],
           activeEffects: storySession.activeEffects || [],
+          checkpoint: storySession.checkpoint || null,
         };
       } else {
         // Fallback start room

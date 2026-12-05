@@ -50,6 +50,7 @@ export async function savePlayerSession(storeState) {
       discoveredRooms: gameState.discoveredRooms || [],
       abilities: gameState.abilities || [],
       activeEffects: gameState.activeEffects || [],
+      checkpoint: gameState.checkpoint || null,
       lastUpdated: serverTimestamp()
     };
 
@@ -75,6 +76,7 @@ export async function loadPlayerSession() {
       // Ensure discoveredRooms exists even for older sessions
       if (!data.discoveredRooms) data.discoveredRooms = [];
       if (!data.activeMode) data.activeMode = 'story';
+      if (!data.checkpoint) data.checkpoint = null;
       return data;
     }
     return null;

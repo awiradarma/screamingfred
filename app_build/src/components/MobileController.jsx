@@ -1,8 +1,8 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useStore } from '../store/useStore';
 import './MobileController.css';
 
-import { getAvailableActions } from '../engine/roomEngine';
+import { getAvailableActions, hasMoreDialogue } from '../engine/roomEngine';
 
 /**
  * MobileController — Floating touch controls for movement and actions.
@@ -15,12 +15,53 @@ const checkBlocking = (lastActionTimeRef, update = true) => {
   return false;
 };
 
+const STARE_DIRECTIONS = [
+  { dir: 'north', label: '⬆ North' },
+  { dir: 'south', label: '⬇ South' },
+  { dir: 'west', label: '⬅ West' },
+  { dir: 'east', label: '➡ East' },
+];
+
+function getItemHealTag(item) {
+  const name = (item?.name || '').toLowerCase();
+  if (
+    item?.itemId === 'food_ultra_potato' ||
+    name.includes('ultra golden potato') ||
+    (item?.onUse?.action === 'heal' && item.onUse.value >= 50)
+  ) {
+    return 'Full HP / 50 Max';
+  }
+  if ((item?.onUse?.action === 'heal' || item?.onUse?.action === 'heal_and_cleanse') && item.onUse.value) {
+    return `+${item.onUse.value} HP`;
+  }
+  if (name.includes('wild potato')) return '+5 HP';
+  if (name.includes('syrup waffle')) return '+8 HP';
+  if (name.includes('instant ramen')) return '+4 HP';
+  if (name.includes('stale breadroll') || name.includes('glowcap') || name.includes('energy drink')) return '+3 HP';
+  if (item?.onUse?.action === 'apply_effect') {
+    if (item.onUse.effect?.type === 'double_damage') return '2x DMG';
+    if (item.onUse.effect?.type === 'damage_reduction') return 'Shield';
+    return 'Buff';
+  }
+  return '';
+}
+
 export default function MobileController({ onSubmit, disabled }) {
   const [showActions, setShowActions] = useState(false);
   const [showItemSelection, setShowItemSelection] = useState(false);
-  const { gameState, openShop } = useStore();
+  const [showStareDirs, setShowStareDirs] = useState(false);
+  const { gameState, openShop, setMenuOpen } = useStore();
   const inventory = gameState?.inventory || [];
-  
+
+  const isAnyMenuOpen = showActions || showItemSelection || showStareDirs;
+
+  useEffect(() => {
+    setMenuOpen?.('mobile_controller', isAnyMenuOpen);
+    return () => {
+      setMenuOpen?.('mobile_controller', false);
+    };
+  }, [isAnyMenuOpen, setMenuOpen]);
+
   const groupedInventory = [];
   inventory.forEach(item => {
     const existing = groupedInventory.find(g => g.name === item.name);
@@ -30,7 +71,8 @@ export default function MobileController({ onSubmit, disabled }) {
       groupedInventory.push({ ...item, count: 1 });
     }
   });
-  
+  groupedInventory.sort((a, b) => Number(Boolean(b.onUse)) - Number(Boolean(a.onUse)));
+
   // Track last interaction time to prevent ghost clicks/rapid fire
   const lastActionTime = useRef(0);
 
@@ -39,11 +81,12 @@ export default function MobileController({ onSubmit, disabled }) {
     onSubmit(dir);
     setShowActions(false);
     setShowItemSelection(false);
+    setShowStareDirs(false);
   };
 
   const handleAction = (action) => {
     if (disabled || checkBlocking(lastActionTime)) return;
-    
+
     if (action === 'trade') {
       if (gameState) {
         const tileType = gameState.room.grid[gameState.playerPosition.y]?.[gameState.playerPosition.x];
@@ -53,6 +96,8 @@ export default function MobileController({ onSubmit, disabled }) {
         }
       }
       setShowActions(false);
+      setShowItemSelection(false);
+      setShowStareDirs(false);
       return;
     }
 
@@ -61,13 +106,29 @@ export default function MobileController({ onSubmit, disabled }) {
         setShowActions(false);
         return;
       }
+      setShowStareDirs(false);
       setShowItemSelection(true);
+      return;
+    }
+
+    if (action === 'stare') {
+      setShowItemSelection(false);
+      setShowStareDirs(true);
       return;
     }
 
     onSubmit(action);
     setShowActions(false);
     setShowItemSelection(false);
+    setShowStareDirs(false);
+  };
+
+  const handleStareDir = (dir) => {
+    if (disabled || checkBlocking(lastActionTime)) return;
+    onSubmit(`stare ${dir}`);
+    setShowActions(false);
+    setShowItemSelection(false);
+    setShowStareDirs(false);
   };
 
   const handleUseItem = (item) => {
@@ -75,15 +136,18 @@ export default function MobileController({ onSubmit, disabled }) {
     onSubmit(`use ${item.name}`);
     setShowActions(false);
     setShowItemSelection(false);
+    setShowStareDirs(false);
   };
 
   const toggleActions = (e) => {
     e.stopPropagation();
     // Don't update the timer for menu toggles, just check it
     if (disabled || checkBlocking(lastActionTime, false)) return;
-    
+
     if (showItemSelection) {
       setShowItemSelection(false);
+    } else if (showStareDirs) {
+      setShowStareDirs(false);
     } else {
       setShowActions(!showActions);
     }
@@ -92,32 +156,41 @@ export default function MobileController({ onSubmit, disabled }) {
   const closeMenus = () => {
     setShowActions(false);
     setShowItemSelection(false);
+    setShowStareDirs(false);
   };
 
+  const currentTileType = gameState?.room?.grid?.[gameState?.playerPosition?.y]?.[gameState?.playerPosition?.x];
+  const hasMoreNpcDialogue = Boolean(
+    gameState && currentTileType && typeof hasMoreDialogue === 'function' && hasMoreDialogue(gameState, currentTileType)
+  );
   const availableActionIds = gameState ? getAvailableActions(gameState) : [];
   const allActions = [
     { id: 'interact', label: 'Interact', icon: '✋' },
-    { id: 'talk', label: 'Talk', icon: '💬' },
+    { id: 'talk', label: hasMoreNpcDialogue ? 'Keep Talking' : 'Talk', icon: '💬' },
     { id: 'trade', label: 'Trade', icon: '🛒' },
     { id: 'use', label: 'Use', icon: '🎒' },
     { id: 'attack', label: 'Attack', icon: '⚔️' },
     { id: 'scream', label: 'Scream', icon: '😱' },
+    { id: 'stare', label: 'Stare', icon: '👁️' },
+    { id: 'deduce', label: 'Deduce', icon: '🕵️' },
     { id: 'lah', label: 'Yell Lah', icon: '📢' },
     { id: 'bridge', label: 'Form Bridge', icon: '🍌' },
   ];
-  
-  const actions = allActions.filter(a => availableActionIds.includes(a.id));
+
+  const actions = allActions.filter(
+    a => availableActionIds.includes(a.id) || (a.id === 'talk' && hasMoreNpcDialogue)
+  );
 
   return (
     <div className={`mobile-controller ${disabled ? 'is-disabled' : ''}`}>
       {/* Backdrop for catching stray clicks and closing menus */}
-      <div 
-        className={`controller-backdrop ${(showActions || showItemSelection) ? 'is-visible' : ''}`}
+      <div
+        className={`controller-backdrop ${isAnyMenuOpen ? 'is-visible' : ''}`}
         onClick={closeMenus}
       />
 
       {/* Action Menu (Main) - Positioned Left */}
-      <div className={`action-menu ${showActions && !showItemSelection ? 'is-visible' : ''}`}>
+      <div className={`action-menu ${showActions && !showItemSelection && !showStareDirs ? 'is-visible' : ''}`}>
         {actions.map(action => (
           <button
             key={action.id}
@@ -139,21 +212,28 @@ export default function MobileController({ onSubmit, disabled }) {
       <div className={`action-menu item-selection-menu ${showItemSelection ? 'is-visible' : ''}`}>
         <div className="menu-header">Use what?</div>
         <div className="item-list-scroll">
-          {groupedInventory.map((item, idx) => (
-            <button
-              key={`${item.itemId || item.name}-${idx}`}
-              className="action-btn item-btn"
-              onClick={(e) => {
-                e.stopPropagation();
-                handleUseItem(item);
-              }}
-            >
-              <span className="action-label">{item.name}{item.count > 1 ? ` (x${item.count})` : ''}</span>
-            </button>
-          ))}
+          {groupedInventory.map((item, idx) => {
+            const healTag = getItemHealTag(item);
+            return (
+              <button
+                key={`${item.itemId || item.name}-${idx}`}
+                className="action-btn item-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleUseItem(item);
+                }}
+              >
+                <span className="action-label">
+                  {item.name}
+                  {healTag ? ` (${healTag})` : ''}
+                  {item.count > 1 ? ` x${item.count}` : ''}
+                </span>
+              </button>
+            );
+          })}
         </div>
-        <button 
-          className="action-btn cancel-btn btn-back" 
+        <button
+          className="action-btn cancel-btn btn-back"
           onClick={(e) => {
             e.stopPropagation();
             setShowItemSelection(false);
@@ -163,43 +243,72 @@ export default function MobileController({ onSubmit, disabled }) {
         </button>
       </div>
 
+      {/* Stare Direction Picker */}
+      <div className={`action-menu item-selection-menu stare-dir-menu ${showStareDirs ? 'is-visible' : ''}`}>
+        <div className="menu-header">Stare where?</div>
+        <div className="item-list-scroll">
+          {STARE_DIRECTIONS.map(({ dir, label }) => (
+            <button
+              key={dir}
+              className="action-btn item-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleStareDir(dir);
+              }}
+              aria-label={`Stare ${dir}`}
+            >
+              <span className="action-label">{label}</span>
+            </button>
+          ))}
+        </div>
+        <button
+          className="action-btn cancel-btn btn-back"
+          onClick={(e) => {
+            e.stopPropagation();
+            setShowStareDirs(false);
+          }}
+        >
+          <span className="action-label">Back</span>
+        </button>
+      </div>
+
       {/* D-Pad controls */}
       <div className="dpad-container" onClick={e => e.stopPropagation()}>
-        <button 
-          className="dpad-btn dpad-n" 
+        <button
+          className="dpad-btn dpad-n"
           onClick={() => handleMove('north')}
           aria-label="Move North"
         >
           <span className="arrow">▲</span>
         </button>
-        <button 
-          className="dpad-btn dpad-w" 
+        <button
+          className="dpad-btn dpad-w"
           onClick={() => handleMove('west')}
           aria-label="Move West"
         >
           <span className="arrow">◀</span>
         </button>
-        
+
         {/* Central Action Toggle */}
-        <button 
-          className={`dpad-center ${(showActions || showItemSelection) ? 'is-active' : ''}`}
+        <button
+          className={`dpad-center ${isAnyMenuOpen ? 'is-active' : ''}`}
           onClick={toggleActions}
           aria-label="Toggle Actions"
         >
           <div className="btn-inner">
-             {(showActions || showItemSelection) ? '✕' : 'ACT'}
+            {isAnyMenuOpen ? '✕' : 'ACT'}
           </div>
         </button>
 
-        <button 
-          className="dpad-btn dpad-e" 
+        <button
+          className="dpad-btn dpad-e"
           onClick={() => handleMove('east')}
           aria-label="Move East"
         >
           <span className="arrow">▶</span>
         </button>
-        <button 
-          className="dpad-btn dpad-s" 
+        <button
+          className="dpad-btn dpad-s"
           onClick={() => handleMove('south')}
           aria-label="Move South"
         >

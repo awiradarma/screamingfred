@@ -592,6 +592,53 @@ describe('Tier 1: World & Data Integrity', () => {
 
       expect(invalidTileItemIds).toEqual([]);
     });
+
+    it('ensures every dialogue hint referencing "use <item>" uses a human-readable item name from items.json (not raw IDs)', () => {
+      const catalogNames = new Set(
+        Object.values(itemsData).map((item) => item.name.toLowerCase())
+      );
+      const rawIdPrefixPattern = /^(?:tool|food|item|weapon|quest|consumable|ability|clue|flavor|map)_/i;
+      const quotedUsePattern = /['"`]use\s+([^'"`]+)['"`]/gi;
+      const bareRawIdUsePattern = /\buse\s+((?:tool|food|item|weapon|quest|consumable|ability|clue|flavor|map)_[a-z0-9_]+)/gi;
+
+      const matchedHints = [];
+      const violations = [];
+
+      for (const [roomId, room] of Object.entries(worldData)) {
+        for (const [tileKey, tile] of Object.entries(room.tiles || {})) {
+          for (const [idx, stage] of (tile.npc?.dialogue || []).entries()) {
+            const hint = stage.hint;
+            if (typeof hint !== 'string' || !hint) continue;
+
+            const loc = `${roomId}.tiles.${tileKey}.npc.dialogue[${idx}].hint`;
+
+            // Catch unquoted raw ID hints like "use tool_magnifying_glass"
+            for (const match of hint.matchAll(bareRawIdUsePattern)) {
+              violations.push(`${loc}: raw item ID "${match[1]}" in hint "${hint}"`);
+            }
+
+            // Validate every quoted 'use <item>' command hint
+            for (const match of hint.matchAll(quotedUsePattern)) {
+              const referenced = match[1].trim();
+              matchedHints.push(`${loc} -> "${referenced}"`);
+
+              if (rawIdPrefixPattern.test(referenced) || referenced in itemsData) {
+                violations.push(
+                  `${loc}: uses raw item ID "${referenced}" instead of a human-readable item name`
+                );
+              } else if (!catalogNames.has(referenced.toLowerCase())) {
+                violations.push(
+                  `${loc}: "use ${referenced}" does not match any item name in items.json`
+                );
+              }
+            }
+          }
+        }
+      }
+
+      expect(matchedHints.length).toBeGreaterThan(0);
+      expect(violations).toEqual([]);
+    });
   });
 
   describe('6. worldData.js border preprocessor invariants', () => {
