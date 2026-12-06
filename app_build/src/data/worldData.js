@@ -97,6 +97,9 @@ export const worldCoordinateRegistry = {
   "23,17,-1": "textlandia_road",
   "23,15,-1": "lava_chasms",
   "23,15,0": "land_of_creativity",
+  "27,17,-1": "typewriter_keys",
+  "27,16,-1": "typewriter_ribbon",
+  "27,15,-1": "typewriter_deadend",
 };
 
 export const worldData = {

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useStore } from '../store/useStore';
 import { getAvailableActions, hasMoreDialogue } from '../engine/roomEngine';
+import { getConquestForItem } from '../engine/gameRules';
 import './QuickActionBar.css';
 
 const STARE_DIRECTIONS = [
@@ -69,6 +70,9 @@ function getItemEffectTag(item) {
   }
   if (item?.type === 'tool' || onUse?.action === 'unlock') {
     return { label: 'Tool', tone: 'tool' };
+  }
+  if (getConquestForItem(item)) {
+    return { label: 'Conquest', tone: 'quest' };
   }
   if (item?.type === 'quest') {
     return { label: 'Quest', tone: 'quest' };
@@ -360,6 +364,15 @@ export default function QuickActionBar({ onSubmit, disabled }) {
           disabled={disabled}
         >
           👁️ Look
+        </button>
+
+        <button
+          type="button"
+          className="qab-btn qab-hint"
+          onClick={() => runCommand('hint')}
+          disabled={disabled}
+        >
+          💡 Hint
         </button>
       </div>
     </div>

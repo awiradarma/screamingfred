@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { initGameState, processCommand, getWelcomeMessages, getEnemyIdleAttacks } from '../engine/roomEngine.js';
+import { describeRoom } from '../engine/textGenerator.js';
 import { worldData, getRoomAt, getRoomData } from '../data/worldData.js';
 import { fetchWorldRooms } from '../firebase/worldPersistence.js';
 import { fetchItemRegistry, loadRegistryFromLocal, migrateStaticItems } from '../firebase/registryPersistence.js';
@@ -14,7 +15,6 @@ import {
   tickActiveEffects,
   executeShopTrade,
   calculateAdventureRunRewards,
-  restoreFromCheckpoint,
 } from '../engine/gameRules.js';
 import { 
   playSynthSFX, 
@@ -103,6 +103,8 @@ export const useStore = create((set, get) => ({
   activeMode: 'story',   // 'story' | 'adventure'
   storySession: null,
   adventureSession: null,
+  storyLog: [],
+  adventureLog: [],
   playerProfile: null,
   selectedAdventureCharacter: 'fred',
   adventureEquippedItems: [],
@@ -159,10 +161,10 @@ export const useStore = create((set, get) => ({
     let registry = get().itemRegistry;
     if (Object.keys(registry).length === 0 || !registry.item_potato_battery) {
       const localRegistry = await loadRegistryFromLocal();
-      // Merge static items as base to ensure new items are available
+      // Merge static items OVER localRegistry so updated static item texts take precedence
       registry = { 
-        ...staticItems, 
-        ...localRegistry,
+        ...localRegistry, 
+        ...staticItems,
         // Register custom Adventure Mode consumable items
         "item_potato_battery": {
           "name": "Potato Battery",
@@ -204,46 +206,68 @@ export const useStore = create((set, get) => ({
     let initialState = null;
     let targetView = 'game';
 
+    let restoredLog = null;
+
     if (session) {
       activeMode = session.activeMode || 'story';
       storySession = session.storySession || null;
       adventureSession = session.adventureSession || null;
 
       if (activeMode === 'story') {
-        // Reconstitute room from session coordinates
-        const [sx, sy, sz] = session.roomCoordinates.replace(/[()]/g, '').split(',').map(s => parseInt(s.trim()));
-        const z = Number.isNaN(sz) ? 0 : sz;
-        startRoom = get().worldRooms[`${sx},${sy},${z}`] || get().worldRooms[`${sx},${sy}`] || getRoomAt(sx, sy, z);
-
-        if (!startRoom) {
-          console.warn(`Room at ${sx},${sy},${sz} not found! Resetting to Fred's house.`);
+        if ((session.playerHP ?? 10) <= 0) {
+          // Never drop a returning player into a dead 0 HP run — start fresh cleanly
+          await clearPlayerSession();
           startRoom = getRoomAt(15, 15, 0) || worldData.freds_house;
-        }
+          initialState = initGameState(startRoom);
+          initialState.discoveredRooms = [startRoom.world_coord || "15,15,0"];
+          initialState.abilities = [];
+          initialState.activeEffects = [];
+          const welcomeMessages = getWelcomeMessages(startRoom);
+          restoredLog = [
+            { text: "Welcome back, Fred! Your previous adventure ended, so we've started a fresh run for you.", type: 'system', timestamp: Date.now() },
+            ...welcomeMessages.map(m => ({ ...m, timestamp: Date.now() })),
+          ];
+        } else {
+          // Reconstitute room from session coordinates
+          const [sx, sy, sz] = session.roomCoordinates.replace(/[()]/g, '').split(',').map(s => parseInt(s.trim()));
+          const z = Number.isNaN(sz) ? 0 : sz;
+          startRoom = get().worldRooms[`${sx},${sy},${z}`] || (z === 0 ? get().worldRooms[`${sx},${sy}`] : null) || getRoomAt(sx, sy, z);
 
-        initialState = {
-          room: startRoom,
-          playerPosition: session.playerPosition,
-          playerHP: session.playerHP,
-          maxHP: session.maxHP,
-          inventory: session.inventory,
-          stateFlags: session.stateFlags,
-          npcStages: {}, 
-          enemyHP: {}, 
-          entities: (startRoom.entities || []).map(e => ({ ...e })),
-          turnCount: 0,
-          discoveredRooms: session.discoveredRooms || [startRoom.world_coord || "15,15,0"],
-          abilities: session.abilities || [],
-          activeEffects: session.activeEffects || [],
-          checkpoint: session.checkpoint || null,
-        };
-        
-        get().addMessage('Welcome back, Fred! Your progress has been restored.', 'system');
+          if (!startRoom) {
+            console.warn(`Room at ${sx},${sy},${sz} not found! Resetting to Fred's house.`);
+            startRoom = getRoomAt(15, 15, 0) || worldData.freds_house;
+          }
+
+          initialState = {
+            room: startRoom,
+            playerPosition: session.playerPosition,
+            playerHP: session.playerHP,
+            maxHP: session.maxHP,
+            inventory: session.inventory,
+            stateFlags: session.stateFlags,
+            npcStages: session.npcStages || {},
+            enemyHP: {}, 
+            entities: (startRoom.entities || []).map(e => ({ ...e })),
+            turnCount: session.turnCount || 0,
+            discoveredRooms: session.discoveredRooms || [startRoom.world_coord || "15,15,0"],
+            abilities: session.abilities || [],
+            activeEffects: session.activeEffects || [],
+          };
+          
+          restoredLog = [
+            ...get().gameLog,
+            { text: 'Welcome back, Fred! Your progress has been restored.', type: 'system', timestamp: Date.now() }
+          ];
+        }
       } else {
         // Hydrate active adventure session
         if (adventureSession) {
           initialState = adventureSession;
           targetView = 'game';
-          get().addMessage('Adventure run restored!', 'system');
+          restoredLog = [
+            ...get().gameLog,
+            { text: 'Adventure run restored!', type: 'system', timestamp: Date.now() }
+          ];
         } else {
           // No active adventure run, send to hub
           initialState = null;
@@ -258,7 +282,7 @@ export const useStore = create((set, get) => ({
       initialState.abilities = [];
       initialState.activeEffects = [];
       const welcomeMessages = getWelcomeMessages(startRoom);
-      set({ gameLog: welcomeMessages.map(m => ({ ...m, timestamp: Date.now() })) });
+      restoredLog = welcomeMessages.map(m => ({ ...m, timestamp: Date.now() }));
     }
 
     set({
@@ -266,6 +290,10 @@ export const useStore = create((set, get) => ({
       storySession,
       adventureSession,
       gameState: initialState,
+      ...(restoredLog !== null ? {
+        gameLog: restoredLog,
+        ...(activeMode === 'story' ? { storyLog: restoredLog } : { adventureLog: restoredLog }),
+      } : {}),
       isGameStarted: true,
       activeView: targetView,
     });
@@ -288,7 +316,7 @@ export const useStore = create((set, get) => ({
       ]);
       set({ 
         worldRooms: rooms,
-        itemRegistry: { ...staticItems, ...(Object.keys(items).length > 0 ? items : get().itemRegistry) }
+        itemRegistry: { ...(Object.keys(items).length > 0 ? items : get().itemRegistry), ...staticItems }
       });
     } catch (e) {
       console.error("Failed to load world data:", e);
@@ -392,18 +420,25 @@ export const useStore = create((set, get) => ({
    */
   teleportToRoom: (roomData) => {
     if (!roomData) return;
+    const prevState = get().gameState;
     const initialState = initGameState(roomData);
     const welcomeMessages = getWelcomeMessages(roomData);
 
     const newState = {
       ...initialState,
-      // preserve HP/Inventory if we are just moving rooms within a session
-      playerHP: get().gameState?.playerHP || initialState.playerHP,
-      inventory: get().gameState?.inventory || initialState.inventory,
-      stateFlags: get().gameState?.stateFlags || initialState.stateFlags,
-      discoveredRooms: get().gameState?.discoveredRooms || [],
-      abilities: get().gameState?.abilities || [],
-      activeEffects: get().gameState?.activeEffects || [],
+      // Preserve player stats, progression, and session metadata across fast travel
+      playerHP: prevState?.playerHP ?? initialState.playerHP,
+      maxHP: prevState?.maxHP ?? initialState.maxHP,
+      turnCount: prevState?.turnCount ?? 0,
+      npcStages: prevState?.npcStages ?? {},
+      inventory: prevState?.inventory || initialState.inventory,
+      stateFlags: prevState?.stateFlags || initialState.stateFlags,
+      discoveredRooms: prevState?.discoveredRooms || [],
+      abilities: prevState?.abilities || [],
+      activeEffects: prevState?.activeEffects || [],
+      ...(prevState?.activeCharacter ? { activeCharacter: prevState.activeCharacter } : {}),
+      ...(prevState?.characterLevel ? { characterLevel: prevState.characterLevel } : {}),
+      ...(prevState?.generatedWorld ? { generatedWorld: prevState.generatedWorld } : {}),
     };
 
     // Add current room to discovered rooms if not already present
@@ -428,6 +463,27 @@ export const useStore = create((set, get) => ({
   },
 
   /**
+   * Teleport directly to a room by its room_id.
+   */
+  teleportToRoomId: (roomId) => {
+    const { worldRooms, activeMode, gameState } = get();
+    if (activeMode === 'adventure' && gameState?.generatedWorld) {
+      const advRoom = gameState.generatedWorld[roomId];
+      if (advRoom) {
+        get().teleportToRoom(advRoom);
+        return;
+      }
+    }
+    const dynamicRoom = Object.values(worldRooms || {}).find(r => r?.room_id === roomId);
+    const room = dynamicRoom || getRoomData(roomId);
+    if (room) {
+      get().teleportToRoom(room);
+    } else {
+      get().addMessage(`No room found with ID "${roomId}".`, 'warning');
+    }
+  },
+
+  /**
    * Teleport to a room by its world coordinates.
    */
   teleportToCoordinate: (x, y, z = 0) => {
@@ -448,8 +504,8 @@ export const useStore = create((set, get) => ({
       return;
     }
 
-    // Check Firestore cache first (3D key, with 2D fallback), then static worldData
-    const dynamicRoom = worldRooms[`${x},${y},${z}`] || worldRooms[coordKey];
+    // Check Firestore cache first (3D key, with 2D fallback only for surface z === 0), then static worldData
+    const dynamicRoom = worldRooms[`${x},${y},${z}`] || (z === 0 ? worldRooms[coordKey] : null);
     const room = dynamicRoom || getRoomAt(x, y, z);
 
     if (room) {
@@ -471,11 +527,6 @@ export const useStore = create((set, get) => ({
       if (window.confirm('Are you sure you want to restart your adventure? All current progress will be lost.')) {
         resetGame();
       }
-      return;
-    }
-
-    if (normalized === 'retry' || normalized === 'checkpoint') {
-      await get().retryFromCheckpoint();
       return;
     }
 
@@ -516,13 +567,10 @@ export const useStore = create((set, get) => ({
 
       // Guard: Prevent actions if player is dead
       if (gameState.playerHP <= 0) {
-        const retryHint = gameState.checkpoint
-          ? `Click "Retry from Checkpoint" (or type RETRY) to return to ${gameState.checkpoint.label}, or RESTART to start over.`
-          : "You are incapacitated! You must RESTART to continue.";
-        const deadMsg = { 
-          text: retryHint, 
-          type: "danger", 
-          timestamp: Date.now() 
+        const deadMsg = {
+          text: 'Fred needs a breather! Click Restart (or type RESTART) to begin a fresh adventure.',
+          type: 'danger',
+          timestamp: Date.now()
         };
         return { gameLog: [...gameLog, deadMsg] };
       }
@@ -653,57 +701,25 @@ export const useStore = create((set, get) => ({
   },
 
   /**
-   * Restore Story Mode state from the most recent checkpoint.
-   */
-  retryFromCheckpoint: async () => {
-    const { gameState, worldRooms } = get();
-    if (!gameState || !gameState.checkpoint) {
-      get().addMessage('No checkpoint saved yet! Keep exploring to reach a checkpoint.', 'warning');
-      return false;
-    }
-
-    const resolveRoom = (roomId, roomCoordinates) => {
-      if (roomCoordinates) {
-        const [sx, sy, sz] = roomCoordinates.replace(/[()]/g, '').split(',').map(s => parseInt(s.trim()));
-        const z = Number.isNaN(sz) ? 0 : sz;
-        const dynamicRoom = worldRooms[`${sx},${sy},${z}`] || worldRooms[`${sx},${sy}`];
-        if (dynamicRoom) return dynamicRoom;
-      }
-      return getRoomData(roomId) || worldData[roomId] || null;
-    };
-
-    const result = restoreFromCheckpoint(gameState, resolveRoom);
-    const timestamped = result.messages.map(m => ({ ...m, timestamp: Date.now() }));
-
-    if (!result.restored) {
-      set(state => ({ gameLog: [...state.gameLog, ...timestamped] }));
-      return false;
-    }
-
-    set(state => ({
-      gameState: result.state,
-      gameLog: [...state.gameLog, ...timestamped],
-      activeView: 'game',
-    }));
-
-    get().handleRoomBgmTransition(result.state.room);
-    await savePlayerSession(get());
-    get().startIdleTimer();
-    return true;
-  },
-
-  /**
    * Reset the game to its initial state.
    */
   resetGame: async () => {
     console.info("resetGame triggered: clearing session and re-initializing...");
     const { initGame, addMessage } = get();
     
-    // 1. Clear the cloud session
+    // 1. Clear the cloud session first before atomically resetting state/logs
     await clearPlayerSession();
     
-    // 2. Clear local logs and re-init fresh
-    set({ gameLog: [] });
+    // 2. Reset mode/sessions cleanly and re-init fresh
+    set({
+      shopActive: null,
+      storySession: null,
+      adventureSession: null,
+      storyLog: [],
+      adventureLog: [],
+      activeMode: 'story',
+      activeView: 'game',
+    });
     await initGame(true);
     
     addMessage('--- Game Restarted ---', 'system');
@@ -722,12 +738,12 @@ export const useStore = create((set, get) => ({
    * Toggle between Story Mode and Adventure Mode, suspending state
    */
   toggleGameMode: async () => {
-    const { activeMode, gameState, storySession, adventureSession } = get();
+    const { activeMode, gameState, storySession, adventureSession, gameLog, storyLog, adventureLog } = get();
     const newMode = activeMode === 'story' ? 'adventure' : 'story';
     console.log(`toggleGameMode called. Swapping from ${activeMode} to ${newMode}`);
 
     if (activeMode === 'story') {
-      // Suspending Story Mode
+      // Suspending Story Mode & preserving its terminal log
       const storySnapshot = gameState ? {
         playerHP: gameState.playerHP,
         maxHP: gameState.maxHP,
@@ -735,25 +751,29 @@ export const useStore = create((set, get) => ({
         roomCoordinates: gameState.room?.world_coord || "(15, 15, 0)",
         inventory: gameState.inventory,
         stateFlags: gameState.stateFlags,
+        npcStages: gameState.npcStages || {},
+        turnCount: gameState.turnCount || 0,
         discoveredRooms: gameState.discoveredRooms || [],
         abilities: gameState.abilities || [],
         activeEffects: gameState.activeEffects || [],
-        checkpoint: gameState.checkpoint || null,
       } : null;
 
-      // Hydrating Adventure Mode
+      // Hydrating Adventure Mode with isolated Adventure log
       const adventureActive = adventureSession !== null;
+      const nextLog = adventureActive
+        ? [...(adventureLog || []), { text: 'Resumed Adventure run!', type: 'system', timestamp: Date.now() }]
+        : [];
       
       set({
         activeMode: 'adventure',
         storySession: storySnapshot,
+        storyLog: gameLog,
+        gameLog: nextLog,
         gameState: adventureActive ? adventureSession : null,
         activeView: adventureActive ? 'game' : 'adventure_hub'
       });
-
-      get().addMessage('Switched to Adventure Mode. Grinding EXP in solo side quests!', 'system');
     } else {
-      // Suspending Adventure Mode
+      // Suspending Adventure Mode & preserving its terminal log
       const adventureSnapshot = gameState ? {
         ...gameState
       } : null;
@@ -763,7 +783,7 @@ export const useStore = create((set, get) => ({
       if (storySession) {
         const [sx, sy, sz] = storySession.roomCoordinates.replace(/[()]/g, '').split(',').map(s => parseInt(s.trim()));
         const z = Number.isNaN(sz) ? 0 : sz;
-        const room = get().worldRooms[`${sx},${sy},${z}`] || get().worldRooms[`${sx},${sy}`] || getRoomAt(sx, sy, z) || worldData.freds_house;
+        const room = get().worldRooms[`${sx},${sy},${z}`] || (z === 0 ? get().worldRooms[`${sx},${sy}`] : null) || getRoomAt(sx, sy, z) || worldData.freds_house;
         restoredStoryState = {
           room,
           playerPosition: storySession.playerPosition,
@@ -771,14 +791,13 @@ export const useStore = create((set, get) => ({
           maxHP: storySession.maxHP,
           inventory: storySession.inventory,
           stateFlags: storySession.stateFlags,
-          npcStages: {},
+          npcStages: storySession.npcStages || {},
           enemyHP: {},
           entities: (room.entities || []).map(e => ({ ...e })),
-          turnCount: 0,
+          turnCount: storySession.turnCount || 0,
           discoveredRooms: storySession.discoveredRooms || [],
           abilities: storySession.abilities || [],
           activeEffects: storySession.activeEffects || [],
-          checkpoint: storySession.checkpoint || null,
         };
       } else {
         // Fallback start room
@@ -787,14 +806,20 @@ export const useStore = create((set, get) => ({
         restoredStoryState.discoveredRooms = [startRoom.world_coord || "15,15,0"];
       }
 
+      const restoredStoryLog = [
+        ...(storyLog || []),
+        { text: 'Switched back to Story Mode. Fred resumes his starchy quest!', type: 'system', timestamp: Date.now() }
+      ];
+
       set({
         activeMode: 'story',
         adventureSession: adventureSnapshot,
+        adventureLog: gameLog,
+        gameLog: restoredStoryLog,
         gameState: restoredStoryState,
         activeView: 'game'
       });
 
-      get().addMessage('Switched back to Story Mode. Fred resumes his starchy quest!', 'system');
       get().handleRoomBgmTransition(restoredStoryState.room);
     }
 
@@ -980,21 +1005,28 @@ export const useStore = create((set, get) => ({
     const adventureSessionData = {
       ...initialState,
       activeCharacter: selectedAdventureCharacter,
+      characterLevel: char.level || 1,
       startingItemsSelected: [...adventureEquippedItems],
       startingItemsRefundPool: [...adventureEquippedItems],
       accumulatedExp: 0,
       generatedWorld: rooms
     };
 
+    const rank = victories === 0 ? "Novice" : victories < 3 ? "Adept" : victories < 7 ? "Veteran" : "Grandmaster";
+    const freshAdventureLog = [
+      { text: `🌲 Run Launched! Entering the procedural ${theme} as ${selectedAdventureCharacter.toUpperCase()} (Lvl ${char.level || 1}, Difficulty: ${rank} - ${victories} Wins)...`, type: 'system', timestamp: Date.now() },
+      { text: describeRoom(startRoom, {}), type: 'narrative', timestamp: Date.now() },
+    ];
+
     set({
       playerProfile: updatedProfile,
       gameState: adventureSessionData,
       adventureSession: adventureSessionData,
+      gameLog: freshAdventureLog,
+      adventureLog: freshAdventureLog,
       activeView: 'game'
     });
 
-    const rank = victories === 0 ? "Novice" : victories < 3 ? "Adept" : victories < 7 ? "Veteran" : "Grandmaster";
-    get().addMessage(`🌲 Run Launched! Entering the procedural ${theme} as ${selectedAdventureCharacter.toUpperCase()} (Difficulty: ${rank} - ${victories} Wins)...`, 'system');
     get().handleRoomBgmTransition(startRoom);
     get().startIdleTimer();
 

@@ -37,7 +37,7 @@
   border-bottom: 1px solid var(--border-subtle);
   backdrop-filter: blur(12px);
   flex-shrink: 0;
-  z-index: 100;
+  z-index: 1200;
   gap: 12px;
 }
 
@@ -906,28 +906,44 @@
 }
 
 .confirm-modal {
-  background: var(--bg-card);
-  border: 1px solid var(--accent-blue);
+  background: var(--bg-panel);
+  border: 2px solid var(--accent-cyan);
   padding: 2rem;
   border-radius: 1rem;
-  max-width: 400px;
+  max-width: 440px;
   width: 90%;
   text-align: center;
-  box-shadow: 0 0 30px rgba(0, 243, 255, 0.2);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.75), 0 0 30px rgba(0, 229, 255, 0.25);
   animation: slideUp 0.3s ease-out;
 }
 
 .confirm-modal h2 {
   margin-top: 0;
-  color: var(--accent-blue);
-  font-family: 'Orbitron', sans-serif;
-  letter-spacing: 1px;
+  margin-bottom: 0.75rem;
+  color: var(--accent-cyan);
+  font-family: var(--font-display);
+  letter-spacing: 0.5px;
 }
 
 .confirm-modal p {
-  color: var(--text-dim);
+  color: var(--text-primary);
   line-height: 1.6;
-  margin-bottom: 2rem;
+  margin-bottom: 1.5rem;
+}
+
+.epilogue-modal {
+  border-color: var(--accent-gold);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.8), 0 0 32px rgba(255, 215, 0, 0.28);
+}
+
+.epilogue-modal h2 {
+  color: var(--accent-gold);
+}
+
+.epilogue-teaser {
+  color: var(--accent-cyan) !important;
+  font-weight: 700;
+  font-style: italic;
 }
 
 .modal-actions {
@@ -939,30 +955,119 @@
 .modal-btn {
   padding: 0.8rem 1.5rem;
   border-radius: 0.5rem;
-  border: none;
+  border: 1px solid rgba(255, 255, 255, 0.2);
   cursor: pointer;
   font-weight: bold;
-  font-family: 'Inter', sans-serif;
+  font-family: var(--font-display);
   transition: all 0.2s ease;
 }
 
 .modal-btn.cancel {
-  background: #333;
-  color: white;
+  background: #28334d;
+  color: var(--text-bright);
 }
 
 .modal-btn.cancel:hover {
-  background: #444;
+  background: #354466;
 }
 
 .modal-btn.confirm {
-  background: var(--accent-blue);
-  color: var(--bg-dark);
+  background: var(--accent-cyan);
+  color: #06131f;
+  border-color: var(--accent-cyan);
 }
 
 .modal-btn.confirm:hover {
-  background: white;
-  transform: scale(1.05);
+  background: #ffffff;
+  color: #06131f;
+  transform: scale(1.04);
+}
+
+/* ── Two-Tab Mode Switcher Pill ─────────────── */
+.mode-pill-group {
+  display: inline-flex;
+  align-items: center;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  padding: 2px;
+  margin-right: 6px;
+}
+
+.mode-pill-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  text-transform: uppercase;
+  transition: all 0.2s ease;
+  white-space: nowrap;
+}
+
+.mode-pill-btn:hover:not(.is-active) {
+  color: var(--text-bright);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.mode-pill-btn.is-active.story {
+  background: #112a44;
+  color: #ffffff;
+  box-shadow: 0 0 8px rgba(0, 229, 255, 0.35);
+}
+
+.mode-pill-btn.is-active.adventure {
+  background: #0f3f1b;
+  color: #ffffff;
+  box-shadow: 0 0 8px rgba(57, 255, 133, 0.35);
+}
+
+/* ── 1-Line Active Objective Banner ─────────── */
+.objective-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 12px;
+  margin-bottom: 8px;
+  background: rgba(0, 229, 255, 0.08);
+  border: 1px solid rgba(0, 229, 255, 0.22);
+  border-radius: var(--radius-sm);
+  flex-shrink: 0;
+}
+
+.objective-text {
+  font-size: 0.8rem;
+  color: var(--text-bright);
+  line-height: 1.35;
+}
+
+.objective-hint-btn {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(57, 255, 133, 0.45);
+  background: rgba(57, 255, 133, 0.14);
+  color: var(--accent-green);
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.15s ease;
+}
+
+.objective-hint-btn:hover:not(:disabled) {
+  background: rgba(57, 255, 133, 0.26);
+}
+
+.objective-hint-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 @keyframes fadeIn {
@@ -975,15 +1080,15 @@
   to { transform: translateY(0); opacity: 1; }
 }
 
-/* ── Defeat & Checkpoint Retry Banner ────────── */
+/* ── Defeat & Retry Banner ────────── */
 .defeat-banner {
   display: flex;
   flex-direction: column;
   gap: 10px;
   padding: 12px 14px;
   margin-bottom: 8px;
-  background: rgba(239, 68, 68, 0.14);
-  border: 1px solid rgba(239, 68, 68, 0.5);
+  background: rgba(255, 165, 2, 0.12);
+  border: 1px solid rgba(255, 165, 2, 0.45);
   border-radius: var(--radius-md);
   color: var(--text-bright);
 }
@@ -999,7 +1104,6 @@
   gap: 8px;
 }
 
-.defeat-retry-btn,
 .defeat-restart-btn {
   padding: 10px 16px;
   border-radius: var(--radius-sm);
@@ -1009,22 +1113,12 @@
   font-size: 0.9rem;
   cursor: pointer;
   touch-action: manipulation;
-  transition: transform 0.15s ease, filter 0.15s ease;
-}
-
-.defeat-retry-btn {
   background: var(--accent-cyan);
   color: #06131f;
   box-shadow: 0 0 12px rgba(0, 229, 255, 0.35);
+  transition: transform 0.15s ease, filter 0.15s ease;
 }
 
-.defeat-restart-btn {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text-bright);
-  border-color: rgba(255, 255, 255, 0.2);
-}
-
-.defeat-retry-btn:active,
 .defeat-restart-btn:active {
   transform: scale(0.96);
 }

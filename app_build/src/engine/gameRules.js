@@ -368,78 +368,212 @@ export function calculateAdventureRunRewards(
 }
 
 /**
- * Story Mode rooms that automatically record a checkpoint upon arrival.
+ * Returns the Conquest entry that requires the given item, or null if not part of any Conquest.
  */
-export const CHECKPOINT_ROOMS = new Set([
-  'mountain_base',      // Before Barry the Battery
-  'noodle_factory',     // Before Barry ambush -> Scrapyard
-  'scary_scrapyard',    // Before Cutlery Monster
-  'bridge_of_blah',     // Before Barry & Derf Ch. 1 climax
-  'forgotten_forest',   // Before Shadow Stalker 2 & memory fog
-  'land_of_creativity', // Before Derf Ch. 2 climax
-]);
-
-/**
- * Creates a deep-cloned, Firestore-safe checkpoint snapshot of Story Mode state.
- */
-export function createCheckpointSnapshot(state, label = null) {
-  if (!state || !state.room || state.generatedWorld) return null;
-
-  return {
-    label: label || state.room.room_name || state.room.room_id,
-    roomId: state.room.room_id,
-    roomCoordinates: state.room.world_coord || '15,15,0',
-    playerPosition: { ...state.playerPosition },
-    playerHP: state.maxHP || 10,
-    maxHP: state.maxHP || 10,
-    inventory: (state.inventory || []).map(item => ({ ...item })),
-    stateFlags: { ...(state.stateFlags || {}) },
-    npcStages: { ...(state.npcStages || {}) },
-    discoveredRooms: [...(state.discoveredRooms || [])],
-    abilities: (state.abilities || []).map(a => (typeof a === 'object' ? { ...a } : a)),
-    activeCharacter: state.activeCharacter || null,
-    savedAt: Date.now(),
-  };
+export function getConquestForItem(item, conquests = CONQUEST_REWARDS) {
+  if (!item) return null;
+  for (const conquest of conquests) {
+    const matches = conquest.requiredItems.some((reqId, index) => {
+      const reqName = conquest.requiredItemNames?.[index];
+      return (
+        item.itemId === reqId ||
+        item.name === reqId ||
+        (reqName && item.name === reqName)
+      );
+    });
+    if (matches) return conquest;
+  }
+  return null;
 }
 
 /**
- * Restores a Story Mode gameState from its saved checkpoint snapshot.
- * Restores full HP, clears active debuffs, and resets room entities/enemyHP cleanly.
+ * Returns a concise 1-line active objective for Story Mode based on player flags, inventory, and room.
  */
-export function restoreFromCheckpoint(state, resolveRoom) {
-  const cp = state?.checkpoint;
-  if (!cp) {
-    return { restored: false, state, messages: [{ text: 'No checkpoint available to restore.', type: 'warning' }] };
+export function getActiveObjective(state) {
+  if (!state || state.generatedWorld) return '';
+  const flags = state.stateFlags || {};
+  const inv = state.inventory || [];
+  const hasItem = (idOrName) => inv.some(i => i.itemId === idOrName || i.name === idOrName);
+
+  if (flags.story_epilogue_seen) {
+    return '🎉 Chapter 2 Complete! Explore freely or try Adventure Mode!';
+  }
+  if (flags.chapter_2_unlocked) {
+    return "Return to Fred's Shoebox (north) and check your Fridge to celebrate!";
+  }
+  if (flags.chapter_2_completed || hasItem('slipper_key')) {
+    return 'Head south from Creativity to the Bridge of Blah and unlock the east gate!';
+  }
+  if (flags.cages_inspected) {
+    return 'Talk to Derf in Land of Creativity to reconcile!';
+  }
+  if (flags.derf_creativity_stage === 2) {
+    return 'Inspect the trapped cages at (1, 1) and (3, 1) in Land of Creativity!';
+  }
+  if (state.activeCharacter === 'banana') {
+    return "Move to the creek gap (2, 2) in Apple Swamp and use 'bridge'!";
+  }
+  if (flags.chapter_1_completed) {
+    if (!flags.forest_cleared && state.room?.room_id === 'forgotten_forest') {
+      return 'Step to the center of Forgotten Forest and SCREAM to clear the fog!';
+    }
+    if (state.room?.room_id === 'lava_chasms') {
+      return "Yell 'lah' before stepping onto each obsidian bridge section!";
+    }
+    if (!flags.derf_creativity_stage && state.room?.room_id === 'land_of_creativity') {
+      return 'Talk to Derf in Land of Creativity!';
+    }
+    return 'Journey through the Unknown Lands toward the Land of Creativity!';
+  }
+  if (flags.derf_stage === 2) {
+    return 'SCREAM with all your heart to save Willy and Freddista!';
+  }
+  if (flags.derf_stage === 1) {
+    return 'TALK to the Crimson Figure on the Bridge of Blah!';
+  }
+  if (flags.barry_chasm) {
+    return 'Cross the Bridge of Blah!';
+  }
+  if (flags.barry_factory_throw) {
+    if (!flags.cutlery_monster_defeated) {
+      return 'Defeat or trap the Cutlery Monster in Scary Scrapyard!';
+    }
+    return 'Cross Apple Swamp & Great Farm east to reach Bridge of Blah!';
+  }
+  if (flags.barry_defeated) {
+    return 'Climb east over the Mountains of Misery to the Noodle Factory!';
+  }
+  if (flags.microphone_satisfied) {
+    return 'Face Barry the Battery east at the Foot of the Mountains!';
+  }
+  if (flags.willy_joined) {
+    return 'Head east into the Electric Desert and impress the Great Mic!';
+  }
+  if (flags.freddista_joined) {
+    if (!flags.corner_illuminated) {
+      return 'Use a light source at the Dark Corner (3, 3) on Shoeboxlandia Street!';
+    }
+    return 'Head east through the Shoeboxlandia crack toward Breakfastopia!';
+  }
+  if (flags.room_freds_house_tile_item_fridge_opened || hasItem('clue_empty_fridge')) {
+    return 'Head south to Shoelace Forest and find Freddista!';
+  }
+  return "Search your Fridge in Fred's Shoebox to see what happened to your lunch!";
+}
+
+/**
+ * Returns a contextual, spoiler-light hint for the player's current room and state.
+ */
+export function getContextualHint(state) {
+  if (!state) return 'Explore around you and type LOOK to inspect your surroundings.';
+
+  if (state.generatedWorld) {
+    const hasPortalKey = (state.inventory || []).some(i => i.itemId === 'item_portal_key');
+    if (hasPortalKey) {
+      return "🗝️ You've got the Portal Key! Find the glowing Victory Portal (🌀) to escape with your loot!";
+    }
+    return '🗝️ Hunt down the Keeper of the Key to grab the Portal Key, then step into the Victory Portal!';
   }
 
-  const room = resolveRoom(cp.roomId, cp.roomCoordinates);
-  if (!room) {
-    return { restored: false, state, messages: [{ text: 'Could not locate checkpoint room.', type: 'warning' }] };
+  const roomId = state.room?.room_id;
+  const flags = state.stateFlags || {};
+  const inv = state.inventory || [];
+  const hasItem = (idOrName) => inv.some(i => i.itemId === idOrName || i.name === idOrName);
+
+  if (roomId === 'freds_house') {
+    if (flags.chapter_2_completed && !flags.story_epilogue_seen) {
+      return '💡 Willy cheers: "You made it home! Step onto your Fridge at (2, 1) and INTERACT to check your lunch!"';
+    }
+    if (!flags.room_freds_house_tile_item_fridge_opened && !hasItem('clue_empty_fridge')) {
+      return '💡 Check the Fridge at (2, 1) and the Chest at (2, 3) before heading south out the door!';
+    }
   }
 
-  const restoredState = {
-    ...state,
-    room,
-    playerPosition: { ...(cp.playerPosition || room.player_start) },
-    playerHP: cp.maxHP || 10,
-    maxHP: cp.maxHP || 10,
-    inventory: (cp.inventory || []).map(item => ({ ...item })),
-    stateFlags: { ...(cp.stateFlags || {}) },
-    npcStages: { ...(cp.npcStages || {}) },
-    enemyHP: {},
-    entities: (room.entities || []).map(e => ({ ...e })),
-    discoveredRooms: [...(cp.discoveredRooms || state.discoveredRooms || [])],
-    abilities: (cp.abilities || []).map(a => (typeof a === 'object' ? { ...a } : a)),
-    activeEffects: [],
-    activeCharacter: cp.activeCharacter || undefined,
-    checkpoint: cp,
-  };
+  if (roomId === 'attic_corner' && !flags.room_attic_corner_tile_item_chest_opened) {
+    return '💡 Freddista eyes the locked jewelry box at (2, 2): "A sharp SONIC SCREAM right on top of it might pop that lock open!"';
+  }
 
-  return {
-    restored: true,
-    state: restoredState,
-    messages: [
-      { text: `🔄 Restored checkpoint: ${cp.label}! Your HP has been fully restored (${restoredState.playerHP}/${restoredState.maxHP}).`, type: 'system' },
-    ],
-  };
+  if (roomId === 'shoeboxlandia_street') {
+    if (flags.chapter_2_completed && !flags.story_epilogue_seen) {
+      return '💡 Willy points north: "Go inside your Shoebox and check the Fridge to celebrate!"';
+    }
+    if (!flags.corner_illuminated) {
+      return '💡 Willy points at the Dark Corner (3, 3): "Search the Trash Can for a Flashlight (or bring Freddista\'s Old Lantern), then stand next to (3, 3) and USE it!"';
+    }
+    if (!flags.freddista_joined) {
+      return '💡 The eastern crack is lit, but too tight alone! Head south into Shoelace Forest to recruit Freddista.';
+    }
+  }
+
+  if (roomId === 'microphone_stage' && !flags.microphone_satisfied) {
+    return '💡 Stand by the Great Mic at (2, 2), TALK to him, then SCREAM when he asks for a performance — and keep talking until he clears the east path!';
+  }
+
+  if (roomId === 'mountain_base' && !flags.barry_defeated) {
+    if (flags.barry_burned) {
+      return '💡 Willy shouts: "Barry\'s casing is overheating! Step up and TALK to Barry right now!"';
+    }
+    if (!flags.sat_in_chair) {
+      return '💡 Willy whispers: "Barry wants you in that Cursed Chair at (1, 3). INTERACT with it, then TALK to Barry to hear his weak spot!"';
+    }
+    return '💡 Willy whispers: "Stand next to Barry (2, 2) and USE your Magnifying Glass to focus sunlight on his metal casing!"';
+  }
+
+  if (roomId === 'scary_scrapyard' && !flags.cutlery_monster_defeated) {
+    return '💡 Willy suggests: "Whack the Cutlery Monster with your Sturdy Stick, blast it with Stare/Scream, or become a Master Tinkerer to rewire the Scrap Magnet at (3, 1)!"';
+  }
+
+  if (roomId === 'apple_swamp') {
+    if (state.activeCharacter === 'banana') {
+      return '💡 Stand on the creek gap at (2, 2) and type BRIDGE (or tap Form Bridge)!';
+    }
+    if (!flags.banana_bridge) {
+      return '💡 Talk to the Future Banana at (2, 1) to cross the sticky expired apple juice!';
+    }
+  }
+
+  if (roomId === 'bridge_of_blah') {
+    if (flags.chapter_2_completed && hasItem('slipper_key')) {
+      return '💡 Walk east into the Locked Gate at (4, 2) with your Slipper Key to return to Shoeboxlandia!';
+    }
+    if (flags.derf_stage === 1) {
+      return '💡 TALK to the Crimson Figure suspended above the bridge!';
+    }
+    if (flags.derf_stage === 2) {
+      return '💡 SCREAM with everything you have to bring back Willy and Freddista!';
+    }
+    if (!flags.barry_chasm) {
+      return '💡 Walk up to Barry at (2, 2) and TALK to him!';
+    }
+  }
+
+  if (roomId === 'land_of_jumping' && flags.is_jumping) {
+    return '💡 You\'re bouncing 50 meters high! Stand still and SCREAM or TALK to break the endless jumping loop!';
+  }
+
+  if (roomId === 'forgotten_forest' && !flags.forest_cleared) {
+    return '💡 Move to the center clearing at (2, 2), TALK to the Memory Fog, and SCREAM to restore your friends\' memories!';
+  }
+
+  if (roomId === 'mountain_of_miserly' && !flags.miserly_screamed) {
+    return '💡 Talk to the Mountain of Miserly and SCREAM to buy back your shoelace!';
+  }
+
+  if (roomId === 'lava_chasms') {
+    return '💡 Before stepping onto each obsidian bridge tile, type LAH (or tap Yell Lah) to steady the planks!';
+  }
+
+  if (roomId === 'land_of_creativity') {
+    if (flags.derf_creativity_stage === 2 && !flags.cages_inspected) {
+      return '💡 Willy points to the sides: "Search the trapped cages at (1, 1) or (3, 1) first!"';
+    }
+    if (flags.cages_inspected && !flags.chapter_2_completed) {
+      return '💡 Willy nods gently: "Go TALK to Derf at (2, 1) and speak from the heart to reconcile!"';
+    }
+    if (!flags.derf_creativity_stage) {
+      return '💡 Walk up to Derf at (2, 1) and TALK to him!';
+    }
+  }
+
+  return `💡 ${getActiveObjective(state)}`;
 }

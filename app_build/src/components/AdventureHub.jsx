@@ -69,7 +69,7 @@ export default function AdventureHub() {
               const char = playerProfile.characters[charId];
               const isSelected = selectedAdventureCharacter === charId;
               const emoji = charId === 'fred' ? '👟' : charId === 'freddista' ? '🥾' : '🥞';
-              const label = charId === 'fred' ? 'Fred (Screamer)' : charId === 'freddista' ? 'Freddista (Starrer)' : 'Willy (Detective)';
+              const label = charId === 'fred' ? 'Fred (Screamer)' : charId === 'freddista' ? 'Freddista (Starer)' : 'Willy (Detective)';
               
               const levelUpCost = char.level === 1 ? 15 : char.level === 2 ? 30 : null;
               const isMaxLevel = char.level >= 3;
@@ -111,7 +111,7 @@ export default function AdventureHub() {
             <h3 className="abilities-title">🔮 SPECIAL MECHANICS (ACTIVE IN ADVENTURE RUNS)</h3>
             <div className="abilities-grid">
               <div className="ability-desc">
-                <strong>Fred (Scream)</strong>: Splash damage to adjacent tiles. Levels increase damage and stun range.
+                <strong>Fred (Scream)</strong>: Direct sonic damage (2/4/6). Unlocks splash damage to adjacent tiles at Level 2+.
               </div>
               <div className="ability-desc">
                 <strong>Freddista (Stare)</strong>: Line damage/stun in a single direction. Levels increase range and damage.

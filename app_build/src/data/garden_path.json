@@ -3,7 +3,7 @@
   "world_coord": "17,15,0",
   "room_name": "Garden Path",
   "theme": "Shoeboxlandia",
-  "description": "A overgrown garden path between the shoebox houses. Tall blades of grass (well, tall for a shoe) sway in the breeze. The path branches off in several directions.",
+  "description": "An overgrown garden path between the shoebox houses. Tall blades of grass (well, tall for a shoe) sway in the breeze. The path branches off in several directions.",
   "grid": [
     [
       "wall",

@@ -22,6 +22,10 @@ export default function CommandInput({ onSubmit, disabled }) {
   }, [value, onSubmit, disabled]);
 
   const handleKeyDown = useCallback((e) => {
+    if (e.key === 'Escape') {
+      inputRef.current?.blur();
+      return;
+    }
     if (e.key === 'ArrowUp') {
       e.preventDefault();
       setHistoryIndex(prev => {
@@ -43,11 +47,6 @@ export default function CommandInput({ onSubmit, disabled }) {
     }
   }, [history]);
 
-  // Auto-focus on mount and after submit
-  React.useEffect(() => {
-    inputRef.current?.focus();
-  }, []);
-
   const isSendDisabled = disabled || !value.trim();
 
   return (
@@ -60,11 +59,10 @@ export default function CommandInput({ onSubmit, disabled }) {
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={handleKeyDown}
-        placeholder="Enter command..."
+        placeholder="Enter command... (press / to type, arrows/WASD to move)"
         disabled={disabled}
         autoComplete="off"
         spellCheck="false"
-        autoFocus
       />
       <button
         type="submit"

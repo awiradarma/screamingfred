@@ -12,7 +12,7 @@ import {
   describeEnemyAttacks, getWelcomeMessage, formatEntityName
 } from './textGenerator.js';
 import { getRoomData } from '../data/worldData.js';
-import { CHECKPOINT_ROOMS, createCheckpointSnapshot } from './gameRules.js';
+import { getConquestForItem, getContextualHint } from './gameRules.js';
 
 // Direction vectors for grid movement
 const DIR_VECTORS = {
@@ -162,9 +162,9 @@ function modifyPlayerHP(state, amount, messages) {
     if (state.activeCharacter) {
       charName = state.activeCharacter === 'freddista' ? 'Freddista' : state.activeCharacter === 'willy' ? 'Willy' : 'Fred';
     }
-    messages.push({ 
-      text: `⚠️ Everything goes cold... the light of the world flickers and dies. ${charName} has fallen. The void consumes all. 💀 ${charName} collapses! The world fades to black...`, 
-      type: 'danger' 
+    messages.push({
+      text: `💫 Oof! ${charName} has fallen after a tough tumble! Tip: eat potatoes to heal, or grab Magical Pasta from Sal's shop before big fights. Hit Restart to try again!`,
+      type: 'danger'
     });
   }
   
@@ -189,7 +189,7 @@ export function processCommand(state, rawInput, itemRegistry = {}) {
   // Meta-commands that are allowed even while dead
   const allowedWhileDead = ['look', 'help', 'inventory', 'empty'];
   if (isDead && !allowedWhileDead.includes(command.action)) {
-    messages.push({ text: "You are too weak to do that. You have fallen. Use RESTART to try again.", type: 'danger' });
+    messages.push({ text: 'You have fallen and need a quick breather! Use RESTART to begin a fresh adventure.', type: 'danger' });
     return { state, messages };
   }
 
@@ -562,6 +562,11 @@ export function processCommand(state, rawInput, itemRegistry = {}) {
       result = handleHelp(newState, messages);
       break;
 
+    case 'hint':
+      messages.push({ text: getContextualHint(newState), type: 'hint' });
+      result = { state: newState, messages, turnConsumed: false };
+      break;
+
     case 'use':
       result = handleUse(newState, command.target, messages, itemRegistry);
       break;
@@ -638,17 +643,6 @@ export function processCommand(state, rawInput, itemRegistry = {}) {
         text: describeRoom(scrapyardRoom, newState.stateFlags),
         type: "narrative"
       });
-
-      if (!newState.generatedWorld) {
-        const cp = createCheckpointSnapshot(newState, scrapyardRoom.room_name);
-        if (cp) {
-          newState.checkpoint = cp;
-          messages.push({
-            text: `💾 Checkpoint saved at ${scrapyardRoom.room_name}!`,
-            type: "system"
-          });
-        }
-      }
     }
   }
 
@@ -939,6 +933,12 @@ export function handleMove(state, direction, messages) {
       if (onSuccess.setFlag) {
         finalFlags[onSuccess.setFlag] = true;
       }
+      if (onSuccess.setFlag === 'chapter_2_unlocked') {
+        messages.push({
+          text: "🎉 Welcome home to Shoeboxlandia! Head north to Fred's Shoebox and check your FRIDGE to celebrate!",
+          type: 'hint'
+        });
+      }
     }
   }
 
@@ -949,7 +949,7 @@ export function handleMove(state, direction, messages) {
     stateFlags: finalFlags
   };
 
-  messages.push({ text: describeMovement(direction), type: 'narrative' });
+  messages.push({ text: describeMovement(direction, state.room), type: 'narrative' });
 
   // Apply Tile Effects (Lava, Ice, Bouncy, etc.)
   const effectResult = applyTileEffects(finalState, newX, newY, messages, direction);
@@ -1107,25 +1107,11 @@ export function handleMove(state, direction, messages) {
       stateFlags: updatedFlags
     };
 
-    const extraMessages = [];
-    // Auto-checkpoint when entering major danger/boss rooms in Story Mode
-    if (!finalState.generatedWorld && CHECKPOINT_ROOMS.has(transitionRoom.room_id)) {
-      const cp = createCheckpointSnapshot(nextRoomState, transitionRoom.room_name);
-      if (cp) {
-        nextRoomState = { ...nextRoomState, checkpoint: cp };
-        extraMessages.push({
-          text: `💾 Checkpoint saved at ${transitionRoom.room_name}!`,
-          type: 'system'
-        });
-      }
-    }
-
     return {
       state: nextRoomState,
       messages: [
         ...messages,
         { text: describeRoom(transitionRoom, updatedFlags), type: 'narrative' },
-        ...extraMessages,
       ],
       turnConsumed: false,
     };
@@ -1334,18 +1320,6 @@ function handleInteract(state, target, messages, globalItems = {}) {
       return { state, messages, turnConsumed: false };
     }
 
-    // Save a safe checkpoint BEFORE awakening the Shadow Stalker
-    if (!state.generatedWorld) {
-      const cp = createCheckpointSnapshot(state, 'Before Shadow Stalker (Whispering Cave)');
-      if (cp) {
-        newState.checkpoint = cp;
-        messages.push({
-          text: "💾 Checkpoint saved before awakening the Shadow Stalker!",
-          type: "system"
-        });
-      }
-    }
-    
     newState.stateFlags = {
       ...newState.stateFlags,
       shadow_stalker_following: true
@@ -1382,18 +1356,6 @@ function handleInteract(state, target, messages, globalItems = {}) {
       return { state, messages, turnConsumed: false };
     }
 
-    // Save a safe checkpoint BEFORE awakening Shadow Stalker 2
-    if (!state.generatedWorld) {
-      const cp = createCheckpointSnapshot(state, 'Before Shadow Stalker (Forgotten Forest)');
-      if (cp) {
-        newState.checkpoint = cp;
-        messages.push({
-          text: "💾 Checkpoint saved before awakening the Shadow Stalker!",
-          type: "system"
-        });
-      }
-    }
-    
     newState.stateFlags = {
       ...newState.stateFlags,
       shadow_stalker_following_2: true
@@ -1585,8 +1547,32 @@ function handleInteract(state, target, messages, globalItems = {}) {
   // If it's an item that provides onInteract, we might want to let them interact again,
   // or at least not show "Already searched." if it's not a searchable thing.
   const isCollectable = tileData.item && (tileData.item.itemId || tileData.item.contains || tileData.item.name);
-  
+
+  // Check if an alt_onInteract matches (e.g. post-Chapter-2 fridge celebration even after early search)
+  const findMatchingAltInteract = () => {
+    if (!tileData.alt_onInteract) return null;
+    for (const alt of tileData.alt_onInteract) {
+      const reqFlag = alt.requiredFlag;
+      const isNegated = reqFlag.startsWith('!');
+      const actualFlag = isNegated ? reqFlag.substring(1) : reqFlag;
+      const flagValue = !!state.stateFlags[actualFlag];
+      const matches = isNegated ? !flagValue : flagValue;
+      if (matches) return alt.text;
+    }
+    return null;
+  };
+  const matchingAltText = findMatchingAltInteract();
+
   if (state.stateFlags[flagKey] && isCollectable) {
+    if (matchingAltText) {
+      let nextState = { ...state };
+      const isFridgeEpilogue = state.room.room_id === 'freds_house' && tileType === 'item_fridge' && state.stateFlags.chapter_2_completed;
+      if (isFridgeEpilogue) {
+        nextState.stateFlags = { ...nextState.stateFlags, story_epilogue_seen: true };
+      }
+      messages.push({ text: matchingAltText, type: isFridgeEpilogue ? 'victory' : 'narrative' });
+      return { state: nextState, messages };
+    }
     messages.push({ text: tileData.item?.opened_description || 'Already searched.', type: 'system' });
     return { state, messages, turnConsumed: false };
   }
@@ -1595,27 +1581,24 @@ function handleInteract(state, target, messages, globalItems = {}) {
     messages.push({ text: tileData.revealMessage, type: 'narrative' });
   }
 
+  let isFridgeEpilogueTriggered = false;
   if (tileData.onInteract) {
     if (typeof tileData.onInteract === 'string') {
       let interactText = tileData.onInteract;
-      if (tileData.alt_onInteract) {
-        for (const alt of tileData.alt_onInteract) {
-          const requiredFlag = alt.requiredFlag;
-          const isNegated = requiredFlag.startsWith('!');
-          const actualFlag = isNegated ? requiredFlag.substring(1) : requiredFlag;
-          const flagValue = !!state.stateFlags[actualFlag];
-          const matches = isNegated ? !flagValue : flagValue;
-          if (matches) {
-            interactText = alt.text;
-            break;
-          }
+      if (matchingAltText) {
+        interactText = matchingAltText;
+        if (state.room.room_id === 'freds_house' && tileType === 'item_fridge' && state.stateFlags.chapter_2_completed) {
+          isFridgeEpilogueTriggered = true;
         }
       }
-      messages.push({ text: interactText, type: 'narrative' });
+      messages.push({ text: interactText, type: isFridgeEpilogueTriggered ? 'victory' : 'narrative' });
     }
   }
 
   let newState = { ...state };
+  if (isFridgeEpilogueTriggered) {
+    newState.stateFlags = { ...newState.stateFlags, story_epilogue_seen: true };
+  }
   
   if (isCollectable) {
     newState.stateFlags = { 
@@ -1765,6 +1748,21 @@ function handleTalk(state, messages, globalItems = {}) {
     return { state, messages };
   }
 
+  // Check for post-completion epilogue stage (takes priority once Chapter 2 is completed)
+  if (state.stateFlags?.chapter_2_completed) {
+    const epilogueStage = dialogueStages.find(
+      s => s.isEpilogue && (!s.requiresFlag || state.stateFlags[s.requiresFlag])
+    );
+    if (epilogueStage) {
+      messages.push({
+        text: epilogueStage.text || '...',
+        type: 'dialogue',
+        speaker: npcData.name || npcData.id || tileData.name,
+      });
+      return { state, messages };
+    }
+  }
+
   // Track sequential progression using npcStages
   let currentStageLimit = state.npcStages[npcKey] || 0;
   
@@ -1894,12 +1892,28 @@ function handleTalk(state, messages, globalItems = {}) {
     finalFlags[bestStage.setFlag] = true;
   }
 
-  const updatedState = {
+  let updatedState = {
     ...state,
     inventory: finalInventory,
     stateFlags: finalFlags,
     npcStages: finalNpcStages,
   };
+
+  // Restore Barry's Energy Drain maxHP reduction once Barry is defeated
+  if (finalFlags.barry_defeated && !state.stateFlags?.barry_defeated) {
+    updatedState.activeEffects = (updatedState.activeEffects || []).filter(
+      e => e.type !== 'reduce_max_hp'
+    );
+    if ((updatedState.maxHP || 10) < 10) {
+      const restoredAmount = 10 - updatedState.maxHP;
+      updatedState.maxHP = 10;
+      updatedState.playerHP = Math.min(10, (updatedState.playerHP || 1) + restoredAmount);
+      messages.push({
+        text: '✨ With Barry gone, your drained vitality surges back! Max HP restored to 10!',
+        type: 'loot',
+      });
+    }
+  }
 
   // Prompt the player to keep talking when more unlocked dialogue stages remain
   if (!bestStage.requiresScream && hasMoreDialogue(updatedState, npcKey)) {
@@ -1966,37 +1980,37 @@ function handleScream(state, messages, globalItems = {}) {
           enemyHP: { ...newState.enemyHP, [enemyKey]: newHP },
         };
       }
-
-      // Handle Fred Level 2/3 adjacent splash damage in Adventure Mode
-      if (state.activeCharacter === 'fred' && state.characterLevel >= 2) {
-        const splashDmg = state.characterLevel === 2 ? 1 : 3;
-        const adjacent = getAdjacentTiles(state);
-        
-        adjacent.forEach(adj => {
-          const adjEnemy = state.entities.find(e => e.x === adj.pos.x && e.y === adj.pos.y && !newState.stateFlags[`${e.id}_defeated`]);
-          if (adjEnemy) {
-            const enemyKey = adjEnemy.id;
-            const eHP = newState.enemyHP[enemyKey] ?? adjEnemy.hp;
-            const nextHP = Math.max(0, eHP - splashDmg);
-            newState.enemyHP = { ...newState.enemyHP, [enemyKey]: nextHP };
-            
-            messages.push({ text: `🔊 Resonance splash deals ${splashDmg} damage to adjacent ${formatEntityName(adjEnemy.name)}!`, type: 'danger' });
-            
-            if (nextHP <= 0) {
-              newState.stateFlags = { ...newState.stateFlags, [`${enemyKey}_defeated`]: true };
-              messages.push({ text: describeEnemyDefeated(adjEnemy), type: 'loot' });
-
-              // Handle Loot
-              if (adjEnemy.loot && globalItems[adjEnemy.loot]) {
-                const lootItem = { ...globalItems[adjEnemy.loot], itemId: adjEnemy.loot };
-                newState.inventory = [...newState.inventory, lootItem];
-                messages.push({ text: `💎 You looted: ${lootItem.name}!`, type: 'loot' });
-              }
-            }
-          }
-        });
-      }
     }
+  }
+
+  // Handle Fred Level 2/3 adjacent splash damage in Adventure Mode (works even if no enemy stands on Fred's exact tile)
+  if (state.activeCharacter === 'fred' && state.characterLevel >= 2) {
+    const splashDmg = state.characterLevel === 2 ? 1 : 3;
+    const adjacent = getAdjacentTiles(state);
+
+    adjacent.forEach(adj => {
+      const adjEnemy = state.entities.find(e => e.x === adj.pos.x && e.y === adj.pos.y && !newState.stateFlags[`${e.id}_defeated`]);
+      if (adjEnemy) {
+        const enemyKey = adjEnemy.id;
+        const eHP = newState.enemyHP[enemyKey] ?? adjEnemy.hp;
+        const nextHP = Math.max(0, eHP - splashDmg);
+        newState.enemyHP = { ...newState.enemyHP, [enemyKey]: nextHP };
+
+        messages.push({ text: `🔊 Resonance splash deals ${splashDmg} damage to adjacent ${formatEntityName(adjEnemy.name)}!`, type: 'danger' });
+
+        if (nextHP <= 0) {
+          newState.stateFlags = { ...newState.stateFlags, [`${enemyKey}_defeated`]: true };
+          messages.push({ text: describeEnemyDefeated(adjEnemy), type: 'loot' });
+
+          // Handle Loot
+          if (adjEnemy.loot && globalItems[adjEnemy.loot]) {
+            const lootItem = { ...globalItems[adjEnemy.loot], itemId: adjEnemy.loot };
+            newState.inventory = [...newState.inventory, lootItem];
+            messages.push({ text: `💎 You looted: ${lootItem.name}!`, type: 'loot' });
+          }
+        }
+      }
+    });
   }
 
   // Scream effects on NPCs — advance dialogue
@@ -2257,7 +2271,7 @@ export function handleDeduce(state, messages) {
     }
   });
 
-  // Check for adjacent enemies
+  // Check for adjacent enemies (dynamic entities or static enemy tiles) and boss NPCs
   (state.entities || []).forEach(entity => {
     const isDefeated = state.stateFlags[`${entity.id}_defeated`];
     if (!isDefeated) {
@@ -2269,6 +2283,18 @@ export function handleDeduce(state, messages) {
     }
   });
 
+  adjacent.forEach(adj => {
+    const tData = getTileData(state.room, adj.type);
+    if (tData?.enemy && !state.stateFlags[`${adj.type.replace(/^enemy_/, '')}_defeated`]) {
+      messages.push({ text: `⚠️ Warning: ${formatEntityName(tData.enemy.name, true)} lurks adjacent at (${adj.pos.x}, ${adj.pos.y})!`, type: 'danger' });
+      foundClues = true;
+    }
+    if ((adj.type === 'npc_barry' && !state.stateFlags?.barry_defeated) || (adj.type === 'barry' && !state.stateFlags?.barry_chasm)) {
+      messages.push({ text: `⚡ Threat: Barry the Battery is blocking the path at (${adj.pos.x}, ${adj.pos.y})!`, type: 'danger' });
+      foundClues = true;
+    }
+  });
+
   if (!foundClues) {
     messages.push({ text: "No immediate adjacent clues or hazards detected.", type: 'narrative' });
   }
@@ -2276,14 +2302,40 @@ export function handleDeduce(state, messages) {
   // Level 2 (and Story Mode companion): Reveal Enemy details
   if (lvl >= 2) {
     messages.push({ text: "--- DETECTIVE ANALYSIS: HOSTILE INTEL ---", type: 'system' });
-    let activeEnemies = (state.entities || []).filter(e => !state.stateFlags[`${e.id}_defeated`]);
-    if (activeEnemies.length === 0) {
+    const activeEntities = (state.entities || []).filter(e => !state.stateFlags[`${e.id}_defeated`]);
+    const staticEnemies = [];
+    const bossThreats = [];
+
+    (state.room?.grid || []).forEach((row, gy) => {
+      row.forEach((tileKey, gx) => {
+        const tData = getTileData(state.room, tileKey);
+        if (tData?.enemy && !state.stateFlags[`${tileKey.replace(/^enemy_/, '')}_defeated`]) {
+          staticEnemies.push({ key: tileKey, enemy: tData.enemy, x: gx, y: gy });
+        }
+        if ((tileKey === 'npc_barry' && !state.stateFlags?.barry_defeated) || (tileKey === 'barry' && !state.stateFlags?.barry_chasm)) {
+          bossThreats.push({ key: tileKey, name: tData?.npc?.name || 'Barry the Battery', x: gx, y: gy });
+        }
+      });
+    });
+
+    if (activeEntities.length === 0 && staticEnemies.length === 0 && bossThreats.length === 0) {
       messages.push({ text: "Area secure. No hostiles detected in the room.", type: 'narrative' });
     } else {
-      activeEnemies.forEach(enemy => {
+      activeEntities.forEach(enemy => {
         const currentHP = state.enemyHP?.[enemy.id] ?? enemy.hp;
         const maxHP = enemy.maxHP ?? enemy.hp;
         messages.push({ text: `👾 ${enemy.name}: HP: ${currentHP}/${maxHP} // Weakness: Vulnerable to physical whacks and starchy shockwaves.`, type: 'danger' });
+      });
+      staticEnemies.forEach(({ key, enemy, x, y }) => {
+        const currentHP = state.enemyHP?.[key] ?? enemy.hp;
+        const maxHP = enemy.maxHP ?? enemy.hp;
+        messages.push({ text: `👾 ${enemy.name} at (${x}, ${y}): HP: ${currentHP}/${maxHP} // Weakness: ${enemy.scream_vulnerable ? 'Vulnerable to Sonic Scream & melee attacks.' : 'Vulnerable to melee attacks.'}`, type: 'danger' });
+      });
+      bossThreats.forEach(({ name, x, y }) => {
+        const statusNote = state.stateFlags?.barry_burned
+          ? 'Overheating! TALK to him now!'
+          : 'Puzzle boss! Follow Willy\'s clues and use the right tool instead of melee attacks.';
+        messages.push({ text: `⚡ Boss Threat: ${name} at (${x}, ${y}) — ${statusNote}`, type: 'danger' });
       });
     }
   }
@@ -2315,6 +2367,32 @@ function handleAttack(state, messages, globalItems = {}) {
   const entityEnemy = state.entities.find(e => e.x === state.playerPosition.x && e.y === state.playerPosition.y && !state.stateFlags[`${e.id}_defeated`]);
 
   if (!tileData?.enemy && !entityEnemy) {
+    // Check if an undefeated enemy is adjacent so we can give helpful positioning guidance
+    const adjEntity = (state.entities || []).find(e => {
+      if (state.stateFlags[`${e.id}_defeated`]) return false;
+      const dist = Math.abs(e.x - state.playerPosition.x) + Math.abs(e.y - state.playerPosition.y);
+      return dist === 1;
+    });
+    let adjStaticEnemy = null;
+    if (!adjEntity) {
+      for (const adj of getAdjacentTiles(state)) {
+        const adjData = getTileData(state.room, adj.type);
+        if (adjData?.enemy && !state.stateFlags[`${adj.type.replace(/^enemy_/, '')}_defeated`]) {
+          adjStaticEnemy = adjData.enemy;
+          break;
+        }
+      }
+    }
+    const nearbyEnemy = adjEntity || adjStaticEnemy;
+    if (nearbyEnemy) {
+      const canUseStare = state.activeCharacter === 'freddista' || (!state.generatedWorld && Boolean(state.stateFlags?.freddista_joined));
+      messages.push({
+        text: `${formatEntityName(nearbyEnemy.name, true)} is nearby, not on your tile! Step onto its tile to ATTACK${canUseStare ? ', or use STARE in its direction' : ''}.`,
+        type: 'warning'
+      });
+      return { state, messages, turnConsumed: false };
+    }
+
     messages.push({ text: 'There\'s nothing to attack here. Save your energy.', type: 'system' });
     return { state, messages, turnConsumed: false };
   }
@@ -2426,6 +2504,14 @@ function handleUse(state, itemTarget, messages, globalItems = {}) {
 
   const item = state.inventory[itemIndex];
   if (!item.onUse) {
+    const conquest = getConquestForItem(item);
+    if (conquest) {
+      messages.push({
+        text: `🏆 ${item.name} is a Conquest ingredient for "${conquest.name}"! Collect ${conquest.requiredItemNames.join(', ')} to unlock ${conquest.ability.name} automatically.`,
+        type: 'hint'
+      });
+      return { state, messages, turnConsumed: false };
+    }
     messages.push({ text: `You can't think of a way to use ${formatEntityName(item.name)} right now.`, type: 'system' });
     return { state, messages, turnConsumed: false };
   }
@@ -2441,18 +2527,41 @@ function handleUse(state, itemTarget, messages, globalItems = {}) {
       if (healAmount > newState.maxHP) {
         newState.maxHP = healAmount;
       }
-      modifyPlayerHP(newState, healAmount, messages);
-      messages.push({ text: successMessage || `You use ${formatEntityName(item.name)} and feel revitalized!`, type: 'hint' });
+      const actualHealed = modifyPlayerHP(newState, healAmount, messages);
+      if (healAmount >= 50) {
+        messages.push({
+          text: successMessage || `You consume the ${item.name}. Pure starchy energy surges through you — HP fully restored (${newState.playerHP}/${newState.maxHP} HP)!`,
+          type: 'hint'
+        });
+      } else if (actualHealed <= 0) {
+        messages.push({
+          text: `You eat the ${item.name}, though your HP is already full (${newState.playerHP}/${newState.maxHP} HP)!`,
+          type: 'hint'
+        });
+      } else if (newState.playerHP >= newState.maxHP) {
+        messages.push({
+          text: `You devour the ${item.name}! +${actualHealed} HP restored — HP is now full (${newState.playerHP}/${newState.maxHP} HP)!`,
+          type: 'hint'
+        });
+      } else {
+        messages.push({
+          text: `You devour the ${item.name}! +${actualHealed} HP restored (${newState.playerHP}/${newState.maxHP} HP)!`,
+          type: 'hint'
+        });
+      }
       usedSuccessfully = true;
       break;
     }
 
     case 'heal_and_cleanse': {
       const cleanseHeal = value || 0;
-      modifyPlayerHP(newState, cleanseHeal, messages);
+      const actualHealed = modifyPlayerHP(newState, cleanseHeal, messages);
       // Clear all active debuffs
       newState.activeEffects = [];
-      messages.push({ text: successMessage || `You feel revitalized and all debuffs are cleared!`, type: 'loot' });
+      messages.push({
+        text: `You use the ${item.name}! +${actualHealed} HP restored (${newState.playerHP}/${newState.maxHP} HP), and all debuffs are cleared!`,
+        type: 'loot'
+      });
       usedSuccessfully = true;
       break;
     }
@@ -2564,6 +2673,15 @@ function handleUse(state, itemTarget, messages, globalItems = {}) {
       }
 
       if (targetEntity) {
+        if (flagSet === 'barry_burned' && state.stateFlags?.barry_burned) {
+          messages.push({
+            text: "🔥 Barry's casing is already smoking and overheating! Step up and TALK to Barry to finish the encounter!",
+            type: 'hint'
+          });
+          usedSuccessfully = false;
+          break;
+        }
+
         // Apply flag if specified (e.g. for boss triggers like Barry)
         if (flagSet) {
           newState.stateFlags = { ...newState.stateFlags, [flagSet]: true };
@@ -2714,7 +2832,16 @@ export function getAvailableActions(state) {
   if (tileData?.npc?.trades && tileVisibleForInteraction) actions.push('trade');
   const hasInteract = tileData?.item || tileData?.onInteract || tileData?.interactionVerb;
   const isOpened = state.stateFlags[`room_${state.room.room_id}_tile_${tileType}_x${state.playerPosition.x}_y${state.playerPosition.y}_opened`];
-  if (hasInteract && tileVisibleForInteraction && (!tileData?.item || !isOpened)) actions.push('interact');
+  const hasMatchingAltInteract = Boolean(
+    tileData?.alt_onInteract?.some(alt => {
+      const req = alt.requiredFlag;
+      const neg = req.startsWith('!');
+      const key = neg ? req.substring(1) : req;
+      const val = !!state.stateFlags?.[key];
+      return neg ? !val : val;
+    })
+  );
+  if (hasInteract && tileVisibleForInteraction && (!tileData?.item || !isOpened || hasMatchingAltInteract)) actions.push('interact');
   if ((tileData?.enemy && !state.stateFlags[`${tileType.replace(/^enemy_/, '')}_defeated`]) || entityEnemy) {
     actions.push('attack');
   }

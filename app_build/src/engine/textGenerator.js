@@ -141,10 +141,29 @@ function tileName(tileType) {
   return tileType.replace(/^(npc_|item_|enemy_)/, '');
 }
 
+const INDOOR_THEMES = new Set(['Shoeboxlandia', 'House', 'Attic', 'Industrial', 'Textlandia']);
+
+function isIndoorRoom(room) {
+  if (!room) return false;
+  if (INDOOR_THEMES.has(room.theme)) return true;
+  const id = room.room_id || '';
+  return (
+    id.startsWith('freds_house') ||
+    id.startsWith('neighbors_house') ||
+    id.startsWith('attic_') ||
+    id.startsWith('shoe_rack') ||
+    id.startsWith('noodle_factory') ||
+    id.startsWith('typewriter_')
+  );
+}
+
 /**
  * Generate movement text.
  */
-export function describeMovement(direction) {
+export function describeMovement(direction, room = null) {
+  if (direction === 'north' && isIndoorRoom(room)) {
+    return 'You head north across the floor.';
+  }
   return MOVEMENT_FLAVOR[direction] || `You move ${direction}.`;
 }
 

@@ -50,7 +50,8 @@ export async function savePlayerSession(storeState) {
       discoveredRooms: gameState.discoveredRooms || [],
       abilities: gameState.abilities || [],
       activeEffects: gameState.activeEffects || [],
-      checkpoint: gameState.checkpoint || null,
+      turnCount: gameState.turnCount || 0,
+      npcStages: gameState.npcStages || {},
       lastUpdated: serverTimestamp()
     };
 
@@ -76,7 +77,8 @@ export async function loadPlayerSession() {
       // Ensure discoveredRooms exists even for older sessions
       if (!data.discoveredRooms) data.discoveredRooms = [];
       if (!data.activeMode) data.activeMode = 'story';
-      if (!data.checkpoint) data.checkpoint = null;
+      if (typeof data.turnCount !== 'number') data.turnCount = 0;
+      if (!data.npcStages) data.npcStages = {};
       return data;
     }
     return null;

@@ -14,19 +14,27 @@ import pkg from '../package.json';
 import ShopModal from './components/ShopModal';
 import AdventureHub from './components/AdventureHub';
 import RunSummaryOverlay from './components/RunSummaryOverlay';
+import { getActiveObjective } from './engine/gameRules';
 
 export default function App() {
   const {
     gameState, gameLog, isGameStarted,
-    initGame, resetGame, retryFromCheckpoint, submitCommand,
+    initGame, resetGame, submitCommand,
     activeView, setView, isAdmin, activeMode, setMenuOpen
   } = useStore();
   const [showRestartConfirm, setShowRestartConfirm] = React.useState(false);
+  const [epilogueDismissed, setEpilogueDismissed] = React.useState(false);
+
+  const showEpilogueModal = Boolean(
+    activeMode === 'story' &&
+    gameState?.stateFlags?.story_epilogue_seen &&
+    !epilogueDismissed
+  );
 
   useEffect(() => {
-    setMenuOpen('restart_modal', showRestartConfirm);
+    setMenuOpen('restart_modal', showRestartConfirm || showEpilogueModal);
     return () => setMenuOpen('restart_modal', false);
-  }, [showRestartConfirm, setMenuOpen]);
+  }, [showRestartConfirm, showEpilogueModal, setMenuOpen]);
 
   useEffect(() => {
     window.useStore = useStore;
@@ -53,10 +61,27 @@ export default function App() {
       ) return;
 
       const key = e.key.toLowerCase();
-      if (key === 'arrowup' || key === 'w') submitCommand('north');
-      if (key === 'arrowdown' || key === 's') submitCommand('south');
-      if (key === 'arrowleft' || key === 'a') submitCommand('west');
-      if (key === 'arrowright' || key === 'd') submitCommand('east');
+      if (key === '/') {
+        e.preventDefault();
+        document.querySelector('.command-input')?.focus();
+        return;
+      }
+      if (key === 'arrowup' || key === 'w') {
+        e.preventDefault();
+        submitCommand('north');
+      }
+      if (key === 'arrowdown' || key === 's') {
+        e.preventDefault();
+        submitCommand('south');
+      }
+      if (key === 'arrowleft' || key === 'a') {
+        e.preventDefault();
+        submitCommand('west');
+      }
+      if (key === 'arrowright' || key === 'd') {
+        e.preventDefault();
+        submitCommand('east');
+      }
     };
 
     window.addEventListener('keydown', handleGlobalKeyDown);
@@ -146,27 +171,28 @@ export default function App() {
             )}
           </nav>
           
-          <button 
-            className="mode-toggle-btn title-glow-subtle" 
-            onClick={() => useStore.getState().toggleGameMode()}
-            style={{
-              background: activeMode === 'adventure' ? '#0f3f1b' : '#112a44',
-              border: activeMode === 'adventure' ? '1px solid #39ff14' : '1px solid #00d2ff',
-              color: '#fff',
-              padding: '6px 12px',
-              fontFamily: 'monospace',
-              fontSize: '12px',
-              cursor: 'pointer',
-              textTransform: 'uppercase',
-              textShadow: activeMode === 'adventure' ? '0 0 5px #39ff14' : '0 0 5px #00d2ff',
-              transition: 'all 0.3s ease',
-              marginRight: '10px',
-              borderRadius: '4px',
-              fontWeight: 'bold'
-            }}
-          >
-            {activeMode === 'story' ? '📖 Story' : '🌲 Adventure'}
-          </button>
+          <div className="mode-pill-group" role="group" aria-label="Game Mode">
+            <button
+              type="button"
+              className={`mode-pill-btn ${activeMode === 'story' ? 'is-active story' : ''}`}
+              onClick={() => {
+                if (activeMode !== 'story') useStore.getState().toggleGameMode();
+              }}
+              aria-pressed={activeMode === 'story'}
+            >
+              📖 Story
+            </button>
+            <button
+              type="button"
+              className={`mode-pill-btn ${activeMode === 'adventure' ? 'is-active adventure' : ''}`}
+              onClick={() => {
+                if (activeMode !== 'adventure') useStore.getState().toggleGameMode();
+              }}
+              aria-pressed={activeMode === 'adventure'}
+            >
+              🌲 Adventure
+            </button>
+          </div>
           
           <AudioSettings />
           <button className="restart-btn" onClick={() => {
@@ -188,12 +214,41 @@ export default function App() {
               <button className="modal-btn confirm" onClick={() => {
                 console.log('Restart confirmed via custom modal');
                 setShowRestartConfirm(false);
+                setEpilogueDismissed(false);
                 resetGame().catch(err => {
                   console.error('Error during resetGame:', err);
                   alert('Failed to restart. Please refresh.');
                 });
               }}>
                 Yes, Restart
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showEpilogueModal && (
+        <div className="modal-overlay">
+          <div className="confirm-modal epilogue-modal">
+            <h2>🎉 Chapter 2 Complete! 🎉</h2>
+            <p>
+              Fred found his cosmic pasta and potatoes right inside his fridge, reconciled with his brother Derf, and earned the legendary Slipper Key! After Freddista&apos;s shed renovation, Fred is ready for his next adventure with Willy and Freddista — and his next visit to Derf.
+            </p>
+            <p className="epilogue-teaser">To Be Continued in Chapter 3...</p>
+            <div className="modal-actions">
+              <button className="modal-btn cancel" onClick={() => setEpilogueDismissed(true)}>
+                Keep Exploring
+              </button>
+              <button
+                className="modal-btn confirm"
+                onClick={() => {
+                  setEpilogueDismissed(false);
+                  resetGame().catch(err => {
+                    console.error('Error during resetGame:', err);
+                  });
+                }}
+              >
+                Play Again
               </button>
             </div>
           </div>
@@ -210,31 +265,34 @@ export default function App() {
         onCommand={submitCommand}
       />
 
+      {activeMode === 'story' && (
+        <div className="objective-banner" role="status" aria-live="polite">
+          <span className="objective-text">🎯 <strong>Goal:</strong> {getActiveObjective(gameState)}</span>
+          <button
+            type="button"
+            className="objective-hint-btn"
+            onClick={() => submitCommand('hint')}
+            disabled={isDefeated}
+          >
+            💡 Hint
+          </button>
+        </div>
+      )}
+
       <main className="game-layout">
         <section className="panel-chat">
           <ChatLog messages={gameLog} />
           {isDefeated && activeMode === 'story' ? (
             <div className="defeat-banner">
               <div className="defeat-banner-text">
-                💀 <strong>Fred has fallen!</strong>
-                {gameState.checkpoint
-                  ? ` Ready to try again from "${gameState.checkpoint.label}" with full HP?`
-                  : ' Restart to begin a fresh run.'}
+                💫 <strong>Fred took a tumble and ran out of energy!</strong> Tip: eat potatoes to heal, or grab Magical Pasta from Sal&apos;s shop before big fights.
               </div>
               <div className="defeat-banner-actions">
-                {gameState.checkpoint && (
-                  <button
-                    className="defeat-retry-btn"
-                    onClick={() => retryFromCheckpoint()}
-                  >
-                    🔄 Retry from Checkpoint
-                  </button>
-                )}
                 <button
                   className="defeat-restart-btn"
                   onClick={() => setShowRestartConfirm(true)}
                 >
-                  🔁 Restart Game
+                  🔁 Try Again (Restart)
                 </button>
               </div>
             </div>

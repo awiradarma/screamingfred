@@ -120,7 +120,6 @@
       "hiddenTileType": "floor",
       "npc": {
         "name": "Barry the Battery",
-        "hp": 6,
         "damage": 2,
         "dialogue": [
           {

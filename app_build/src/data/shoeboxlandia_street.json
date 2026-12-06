@@ -95,8 +95,9 @@
       "passable": true,
       "description": "A wooden signpost with arrows pointing in various directions. One reads: 'Shoelace Forest — SOUTH (Enter at your own risk!)'. Another reads: 'Breakfastopia — ???'.",
       "item": {
-        "name": "Signpost",
+        "name": "Signpost Info",
         "itemId": "flavor_signpost",
+        "onCollect": "You jot down the Signpost Info in your mental notebook — Shoelace Forest is south, and Breakfastopia is... somewhere!",
         "actions": [
           "interact",
           "search"
@@ -256,6 +257,12 @@
           {
             "stage": 3,
             "text": "\"Business is business, Fred, and we're all out of free samples. Head south and show those forest creatures what a real scream sounds like!\""
+          },
+          {
+            "stage": 4,
+            "requiresFlag": "chapter_2_completed",
+            "isEpilogue": true,
+            "text": "\"Hey, welcome back, hero! Word travels fast — you patched things up with Derf AND got the Slipper Key! Go check your fridge inside your shoebox if you haven't already — your pasta and potatoes are waiting!\""
           }
         ]
       }
@@ -285,6 +292,12 @@
           {
             "stage": 4,
             "text": "\"Zzz... *snore*... we've talked... zzz... forest is south... *snort*... leave an old slipper to his dreams, boy.\""
+          },
+          {
+            "stage": 5,
+            "requiresFlag": "chapter_2_completed",
+            "isEpilogue": true,
+            "text": "\"*Chuckles warmly* Well now, look who returned with Willy, Freddista, and a whole brother reconciled! Every shoe in Shoeboxlandia is cheering for you, Fred. Go enjoy your pasta and potatoes!\""
           }
         ]
       }

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { useStore } from '../store/useStore';
-import { getRoomData, getRoomAt, worldCoordinateRegistry } from '../data/worldData';
+import { getRoomData, worldCoordinateRegistry } from '../data/worldData';
 import './WorldMap.css';
 
 const REGIONS = {
@@ -52,11 +52,14 @@ const THEME_ICONS = {
   'Textlandia': '⌨️',
   'Underground': '🌋',
   'Land_of_Creativity': '🎨',
-  'Unknown_Lands': '❓'
+  'Unknown_Lands': '❓',
+  'Shoeboxlandia': '🏘️',
+  'Shoelace_Forest': '🌲',
+  'Mountains_of_Misery': '⛰️'
 };
 
 const WorldMap = () => {
-  const { gameState, setView, teleportToCoordinate } = useStore();
+  const { gameState, setView, teleportToRoomId } = useStore();
   const cardRefs = useRef({});
 
   const currentRoom = gameState?.room;
@@ -93,15 +96,13 @@ const WorldMap = () => {
     }
   };
 
-  // Helper to resolve exits and boundaries for a room
+  // Helper to resolve actual traversable exits for a room (explicit targetRoomId tiles only in Story Mode)
   const getRoomConnections = (room) => {
     const connections = [];
-    const coords = room.world_coord?.split(',').map(Number);
-    
-    // 1. Scan explicit transition tiles
+
     if (room.tiles) {
       Object.entries(room.tiles).forEach(([tileType, tile]) => {
-        if (tile.targetRoomId) {
+        if (tile.targetRoomId && tile.targetRoomId !== 'victory_exit') {
           const dir = tileType.replace(/^exit_/, '').toUpperCase().replace(/_/g, ' ');
           connections.push({
             type: 'explicit',
@@ -113,34 +114,7 @@ const WorldMap = () => {
         }
       });
     }
-    
-    // 2. Scan off-grid boundary adjacent coordinates
-    if (coords && coords.length >= 2) {
-      const [cx, cy, cz = 0] = coords;
-      const DIR_VECTORS = {
-        'NORTH': { dx: 0, dy: -1 },
-        'SOUTH': { dx: 0, dy: 1 },
-        'EAST':  { dx: 1, dy: 0 },
-        'WEST':  { dx: -1, dy: 0 },
-      };
-      Object.entries(DIR_VECTORS).forEach(([dir, { dx, dy }]) => {
-        const nx = cx + dx;
-        const ny = cy + dy;
-        const neighborRoom = getRoomAt(nx, ny, cz);
-        if (neighborRoom) {
-          // Prevent duplicates if already handled by explicit tiles
-          const exists = connections.some(c => c.targetRoomId === neighborRoom.room_id);
-          if (!exists) {
-            connections.push({
-              type: 'boundary',
-              direction: dir,
-              targetRoomId: neighborRoom.room_id
-            });
-          }
-        }
-      });
-    }
-    
+
     return connections;
   };
 
@@ -154,10 +128,8 @@ const WorldMap = () => {
   };
 
   const handleFastTravel = (room) => {
-    const coords = room.world_coord?.split(',').map(Number);
-    if (coords && coords.length >= 2) {
-      const [x, y, z = 0] = coords;
-      teleportToCoordinate(x, y, z);
+    if (room?.room_id) {
+      teleportToRoomId(room.room_id);
       setView('game');
     }
   };

@@ -65,6 +65,9 @@
     },
     "exit_south": {
       "passable": false,
+      "icon": "🌿",
+      "className": "tile-wall",
+      "name": "Tangled Thicket (Blocked)",
       "description": "The shimmering heat of the Electric Desert is visible, but a massive barrier of tangled shoelaces prevents you from going south. There must be another way around."
     },
     "exit_east": {

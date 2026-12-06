@@ -98,7 +98,7 @@
       "action": "damage_enemy",
       "target": "npc_barry",
       "flagSet": "barry_burned",
-      "successMessage": "You hold the magnifying glass up to the sun. A beam of intense light hits Barry's metal casing! It starts to smoke and glow!",
+      "successMessage": "You hold the magnifying glass up to the sun. A beam of intense light hits Barry's metal casing! It starts to smoke and glow — he's overheating! TALK to Barry now!",
       "failureMessage": "You try to focus the light, but Barry isn't in a good position for it."
     }
   },
@@ -216,7 +216,7 @@
   },
   "item_forest_spud": {
     "name": "Forest Spud",
-    "description": "A tiny forest potato, covered in rich soil. Unlike wild potatoes, it has uniquely dense starch.",
+    "description": "A tiny forest potato, covered in rich soil. Too tough to eat raw, it's a prized Conquest ingredient for Culinary Alchemist!",
     "type": "quest"
   },
   "item_magnifying_lens": {
@@ -314,7 +314,7 @@
   },
   "tool_lace": {
     "name": "Long Shoelace",
-    "description": "A pristine, extra-long shoelace coiled neatly on the Shoe Rack.",
+    "description": "A pristine, extra-long spare shoelace coiled neatly on the Shoe Rack. (Note: Master Tinkerer requires the Strong Shoelace from the Secret Cave.)",
     "type": "tool"
   },
   "quest_lexicon_shard": {

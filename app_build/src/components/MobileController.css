@@ -1,7 +1,7 @@
 .mobile-controller {
   position: fixed;
   inset: 0; /* Cover the screen but with pointer-events: none */
-  z-index: 9999;
+  z-index: 900;
   pointer-events: none;
   display: block; /* No flex on the main container to avoid pushing children */
 }

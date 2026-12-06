@@ -7,10 +7,11 @@ import {
 } from '../engine/roomEngine.js';
 import { parseCommand, getHelpText } from '../engine/commandParser.js';
 import {
-  createCheckpointSnapshot,
-  restoreFromCheckpoint,
+  getConquestForItem,
+  getActiveObjective,
+  getContextualHint,
 } from '../engine/gameRules.js';
-import { worldData, getRoomData } from '../data/worldData.js';
+import { worldData } from '../data/worldData.js';
 import staticItems from '../data/items.json' with { type: 'json' };
 import { useStore } from '../store/useStore.js';
 
@@ -51,163 +52,179 @@ function createArenaRoom({ entities = [], extraTiles = {}, gridOverride = null }
 
 describe('Gameplay Feedback & UX Regression Suite', () => {
   // ---------------------------------------------------------------------------
-  // 1. Checkpoints
+  // 1. No checkpoints & v1.6.x bugfixes / improvements
   // ---------------------------------------------------------------------------
-  describe('1. Checkpoints', () => {
-    it('createCheckpointSnapshot and restoreFromCheckpoint restore full HP, clear activeEffects, reset entities & enemyHP, and preserve inventory & flags', () => {
-      const scrapyard = worldData.scary_scrapyard;
-      const baseState = initGameState(scrapyard);
-      baseState.playerHP = 4;
-      baseState.maxHP = 12;
-      baseState.playerPosition = { x: 1, y: 2 };
-      baseState.inventory = [makeItem('food_potato'), makeItem('weapon_stick')];
-      baseState.stateFlags = { ...baseState.stateFlags, freddista_joined: true, custom_flag: true };
-      baseState.npcStages = { npc_test: 2 };
-      baseState.discoveredRooms = ['15,15,0', scrapyard.world_coord];
-      baseState.abilities = [{ id: 'stable_footing', name: 'Stable Footing' }];
-
-      const cp = createCheckpointSnapshot(baseState, 'Before Scrapyard Boss');
-      expect(cp).not.toBeNull();
-      expect(cp.label).toBe('Before Scrapyard Boss');
-      expect(cp.roomId).toBe('scary_scrapyard');
-      expect(cp.playerHP).toBe(12);
-      expect(cp.maxHP).toBe(12);
-
-      // Mutate state heavily after checkpoint (take fatal damage, add debuff, damage enemy, alter inventory & flags)
-      const damagedState = {
-        ...baseState,
-        checkpoint: cp,
-        playerHP: 0,
-        playerPosition: { x: 3, y: 3 },
-        inventory: [],
-        stateFlags: { freddista_joined: false, died_horribly: true },
-        npcStages: { npc_test: 5 },
-        enemyHP: { cutlery_monster: 2 },
-        entities: [{ id: 'cutlery_monster', name: 'Cutlery Monster', hp: 6, damage: 1, x: 1, y: 1 }],
-        activeEffects: [{ name: 'Energy Drain', type: 'reduce_max_hp', duration: 2, value: 1 }],
-      };
-
-      const result = restoreFromCheckpoint(damagedState, (id) => getRoomData(id));
-      expect(result.restored).toBe(true);
-      expect(result.messages.some((m) => m.text.includes('Restored checkpoint: Before Scrapyard Boss'))).toBe(true);
-
-      const restored = result.state;
-      expect(restored.room.room_id).toBe('scary_scrapyard');
-      expect(restored.playerPosition).toEqual({ x: 1, y: 2 });
-      expect(restored.playerHP).toBe(12);
-      expect(restored.maxHP).toBe(12);
-      expect(restored.activeEffects).toEqual([]);
-      expect(restored.enemyHP).toEqual({});
-      // Entities reset cleanly from the room definition (Cutlery Monster back at original spawn 3,3)
-      const monster = restored.entities.find((e) => e.id === 'cutlery_monster');
-      expect(monster).toBeDefined();
-      expect(monster.x).toBe(3);
-      expect(monster.y).toBe(3);
-      // Inventory & flags preserved from the checkpoint snapshot
-      expect(restored.inventory.map((i) => i.itemId)).toEqual(['food_potato', 'weapon_stick']);
-      expect(restored.stateFlags.freddista_joined).toBe(true);
-      expect(restored.stateFlags.custom_flag).toBe(true);
-      expect(restored.stateFlags.died_horribly).toBeUndefined();
-      expect(restored.npcStages).toEqual({ npc_test: 2 });
-    });
-
-    it('createCheckpointSnapshot returns null in Adventure Mode and restoreFromCheckpoint handles missing checkpoints safely', () => {
-      const adventureState = {
-        ...initGameState(worldData.freds_house),
-        generatedWorld: { start: worldData.freds_house },
-      };
-      expect(createCheckpointSnapshot(adventureState)).toBeNull();
-      expect(createCheckpointSnapshot(null)).toBeNull();
-
-      const noCp = restoreFromCheckpoint(initGameState(worldData.freds_house), (id) => getRoomData(id));
-      expect(noCp.restored).toBe(false);
-    });
-
-    it('auto-checkpoint fires when transitioning into mountain_base (Barry)', () => {
+  describe('1. Checkpoints removed & v1.6.x fixes', () => {
+    it('does NOT save checkpoints when entering mountain_base, scary_scrapyard, or touching shrines', () => {
       let state = initGameState(worldData.microphone_stage);
       state.stateFlags.microphone_satisfied = true;
       state.playerPosition = { x: 3, y: 2 };
+      const barryRes = processCommand(state, 'east', staticItems);
+      expect(barryRes.state.room.room_id).toBe('mountain_base');
+      expect(barryRes.state.checkpoint).toBeUndefined();
+      expect(barryRes.messages.some((m) => m.text.includes('Checkpoint saved'))).toBe(false);
 
-      const res = processCommand(state, 'east', staticItems);
-      state = res.state;
+      let noodleState = initGameState(worldData.noodle_factory);
+      noodleState.playerPosition = { x: 1, y: 1 };
+      const scrapRes = processCommand(noodleState, 'interact', staticItems);
+      expect(scrapRes.state.room.room_id).toBe('scary_scrapyard');
+      expect(scrapRes.state.checkpoint).toBeUndefined();
+      expect(scrapRes.messages.some((m) => m.text.includes('Checkpoint saved'))).toBe(false);
 
-      expect(state.room.room_id).toBe('mountain_base');
-      expect(state.checkpoint).toBeDefined();
-      expect(state.checkpoint.roomId).toBe('mountain_base');
-      expect(state.checkpoint.label).toBe(worldData.mountain_base.room_name);
-      expect(
-        res.messages.some((m) => m.type === 'system' && m.text.includes('Checkpoint saved at Foot of the Mountains of Misery'))
-      ).toBe(true);
+      let caveState = initGameState(worldData.secret_cave);
+      caveState.playerPosition = { x: 0, y: 0 };
+      const caveRes = processCommand(caveState, 'interact', staticItems);
+      expect(caveRes.state.checkpoint).toBeUndefined();
+      expect(caveRes.messages.some((m) => m.text.includes('Checkpoint saved'))).toBe(false);
     });
 
-    it('auto-checkpoint fires when flung into scary_scrapyard from noodle_factory', () => {
-      let state = initGameState(worldData.noodle_factory);
-      state.playerPosition = { x: 1, y: 1 }; // noodle_vats
-      state.inventory = [makeItem('tool_magnifying_glass')];
+    it('uses gentle non-void death copy when HP hits 0', () => {
+      let state = initGameState(worldData.mountain_base);
+      state.playerHP = 1;
+      state.playerPosition = { x: 2, y: 2 };
+      state.npcStages.npc_barry = 2; // Deals 2 dmg
 
-      const res = processCommand(state, 'interact', staticItems);
-      state = res.state;
-
-      expect(state.stateFlags.barry_factory_throw).toBe(true);
-      expect(state.room.room_id).toBe('scary_scrapyard');
-      expect(state.checkpoint).toBeDefined();
-      expect(state.checkpoint.roomId).toBe('scary_scrapyard');
-      expect(state.checkpoint.label).toBe(worldData.scary_scrapyard.room_name);
-      expect(
-        res.messages.some((m) => m.type === 'system' && m.text.includes('Checkpoint saved at Scary Scrapyard'))
-      ).toBe(true);
+      const res = processCommand(state, 'talk', staticItems);
+      expect(res.state.playerHP).toBe(0);
+      expect(res.messages.some((m) => /void consumes all/i.test(m.text))).toBe(false);
+      expect(res.messages.some((m) => m.text.includes('tough tumble'))).toBe(true);
     });
 
-    it('pre-spawn checkpoint fires BEFORE awakening Shadow Stalker 1 (creepy_shrine in secret_cave)', () => {
-      let state = initGameState(worldData.secret_cave);
-      state.playerPosition = { x: 0, y: 0 }; // creepy_shrine
+    it('potato use messages name the actual potato and report accurate partial/full HP', () => {
+      // Velcro Potato (uses food_potato itemId with custom name)
+      const velcroPotato = { ...makeItem('food_potato'), name: 'Velcro Potato' };
+      let state = initGameState(createArenaRoom());
+      state.playerHP = 1;
+      state.maxHP = 7;
+      state.inventory = [velcroPotato];
 
-      const res = processCommand(state, 'interact', staticItems);
-      state = res.state;
+      const res = processCommand(state, 'use Velcro Potato', staticItems);
+      expect(res.state.playerHP).toBe(6);
+      expect(res.messages.some((m) => m.text.includes('Velcro Potato'))).toBe(true);
+      expect(res.messages.some((m) => m.text.includes('+5 HP') && m.text.includes('6/7 HP'))).toBe(true);
+      expect(res.messages.some((m) => /wild potato|fully restored|now full/i.test(m.text))).toBe(false);
 
-      expect(state.stateFlags.shadow_stalker_following).toBe(true);
-      expect(state.entities.some((e) => e.id === 'shadow_stalker')).toBe(true);
-      expect(state.checkpoint).toBeDefined();
-      expect(state.checkpoint.roomId).toBe('secret_cave');
-      expect(state.checkpoint.stateFlags.shadow_stalker_following).toBeFalsy();
-      expect(
-        res.messages.some((m) => m.type === 'system' && m.text.includes('Checkpoint saved before awakening the Shadow Stalker'))
-      ).toBe(true);
-
-      // Simulate defeat and restore from checkpoint
-      state.playerHP = 0;
-      const restoredResult = restoreFromCheckpoint(state, (id) => getRoomData(id));
-      expect(restoredResult.restored).toBe(true);
-      expect(restoredResult.state.room.room_id).toBe('secret_cave');
-      expect(restoredResult.state.playerHP).toBe(restoredResult.state.maxHP);
-      expect(restoredResult.state.stateFlags.shadow_stalker_following).toBeFalsy();
-      expect(restoredResult.state.entities.some((e) => e.id === 'shadow_stalker')).toBe(false);
+      // Full heal only says full when playerHP reaches maxHP
+      let fullState = initGameState(createArenaRoom());
+      fullState.playerHP = 6;
+      fullState.maxHP = 10;
+      fullState.inventory = [velcroPotato];
+      const fullRes = processCommand(fullState, 'use Velcro Potato', staticItems);
+      expect(fullRes.state.playerHP).toBe(10);
+      expect(fullRes.messages.some((m) => m.text.includes('+4 HP') && m.text.includes('now full (10/10 HP)'))).toBe(true);
     });
 
-    it('pre-spawn checkpoint fires BEFORE awakening Shadow Stalker 2 (forgotten_shrine in forgotten_forest)', () => {
-      let state = initGameState(worldData.forgotten_forest);
-      state.playerPosition = { x: 4, y: 0 }; // forgotten_shrine
+    it('explains Conquest membership when using Conquest ingredients like Forest Spud or Signpost Info', () => {
+      let state = initGameState(createArenaRoom());
+      state.inventory = [makeItem('item_forest_spud'), makeItem('flavor_signpost')];
 
-      const res = processCommand(state, 'interact', staticItems);
-      state = res.state;
+      const spudRes = processCommand(state, 'use Forest Spud', staticItems);
+      expect(spudRes.messages.some((m) => m.type === 'hint' && m.text.includes('Culinary Alchemist'))).toBe(true);
+      expect(getConquestForItem(makeItem('item_forest_spud'))?.id).toBe('culinary_alchemist');
 
-      expect(state.stateFlags.shadow_stalker_following_2).toBe(true);
-      expect(state.entities.some((e) => e.id === 'shadow_stalker_2')).toBe(true);
-      expect(state.checkpoint).toBeDefined();
-      expect(state.checkpoint.roomId).toBe('forgotten_forest');
-      expect(state.checkpoint.stateFlags.shadow_stalker_following_2).toBeFalsy();
-      expect(
-        res.messages.some((m) => m.type === 'system' && m.text.includes('Checkpoint saved before awakening the Shadow Stalker'))
-      ).toBe(true);
+      const signRes = processCommand(state, 'use Signpost Info', staticItems);
+      expect(signRes.messages.some((m) => m.type === 'hint' && m.text.includes('Master Tinkerer'))).toBe(true);
+    });
 
-      // Simulate defeat and restore from checkpoint
-      state.playerHP = 0;
-      const restoredResult = restoreFromCheckpoint(state, (id) => getRoomData(id));
-      expect(restoredResult.restored).toBe(true);
-      expect(restoredResult.state.room.room_id).toBe('forgotten_forest');
-      expect(restoredResult.state.playerHP).toBe(restoredResult.state.maxHP);
-      expect(restoredResult.state.stateFlags.shadow_stalker_following_2).toBeFalsy();
-      expect(restoredResult.state.entities.some((e) => e.id === 'shadow_stalker_2')).toBe(false);
+    it('hint command gives contextual hints without consuming a turn', () => {
+      expect(parseCommand('hint')).toEqual({ action: 'hint', target: null, raw: 'hint' });
+      expect(getHelpText().some((h) => h.cmd === 'hint')).toBe(true);
+
+      let state = initGameState(worldData.attic_corner);
+      const res = processCommand(state, 'hint', staticItems);
+      expect(res.messages.some((m) => m.type === 'hint' && m.text.includes('SONIC SCREAM'))).toBe(true);
+      expect(getContextualHint(state)).toContain('SONIC SCREAM');
+    });
+
+    it('attack adjacent to an enemy suggests stepping closer or Stare', () => {
+      const room = createArenaRoom({
+        entities: [{ id: 'rat_1', name: 'Scrap Rat', hp: 3, damage: 1, x: 2, y: 1 }],
+      });
+      let state = initGameState(room);
+      state.playerPosition = { x: 2, y: 2 };
+      state.stateFlags.freddista_joined = true;
+
+      const res = processCommand(state, 'attack', staticItems);
+      expect(res.messages.some((m) => m.type === 'warning' && m.text.includes('Step onto its tile') && m.text.includes('STARE'))).toBe(true);
+      expect(state.playerHP).toBe(10);
+    });
+
+    it('Deduce detects Barry the Battery and static tile enemies instead of reporting Area secure', () => {
+      let barryState = initGameState(worldData.mountain_base);
+      barryState.stateFlags.willy_joined = true;
+      barryState.playerPosition = { x: 1, y: 2 }; // Adjacent to npc_barry at (2,2)
+
+      const barryRes = processCommand(barryState, 'deduce', staticItems);
+      expect(barryRes.messages.some((m) => m.text.includes('Area secure'))).toBe(false);
+      expect(barryRes.messages.some((m) => m.text.includes('Barry the Battery'))).toBe(true);
+
+      let snakeState = initGameState(worldData.snake_path);
+      snakeState.stateFlags.willy_joined = true;
+      snakeState.playerPosition = { x: 2, y: 1 }; // Adjacent to enemy_snake at (2,2)
+      const snakeRes = processCommand(snakeState, 'deduce', staticItems);
+      expect(snakeRes.messages.some((m) => m.text.includes('Area secure'))).toBe(false);
+      expect(snakeRes.messages.some((m) => m.text.includes('Shoelace Snake'))).toBe(true);
+    });
+
+    it('Chapter 2 fridge epilogue triggers even if player searched fridge at game start and sets story_epilogue_seen', () => {
+      let state = initGameState(worldData.freds_house);
+      state.playerPosition = { x: 2, y: 1 }; // item_fridge
+
+      // Search fridge early in Chapter 1
+      const earlyRes = processCommand(state, 'interact', staticItems);
+      state = earlyRes.state;
+      expect(state.stateFlags.room_freds_house_tile_item_fridge_opened).toBe(true);
+
+      // Return home after completing Chapter 2
+      state.stateFlags.chapter_2_completed = true;
+      const endRes = processCommand(state, 'interact', staticItems);
+      expect(endRes.state.stateFlags.story_epilogue_seen).toBe(true);
+      expect(endRes.messages.some((m) => m.type === 'victory' && m.text.includes('THE END (of Chapter 2)'))).toBe(true);
+    });
+
+    it('defeating Barry restores drained maxHP back to 10 with an explanatory message', () => {
+      let state = initGameState(worldData.mountain_base);
+      state.playerPosition = { x: 2, y: 2 };
+      state.maxHP = 7;
+      state.playerHP = 4;
+      state.stateFlags.sat_in_chair = true;
+      state.stateFlags.barry_burned = true;
+      state.npcStages.npc_barry = 5;
+      state.activeEffects = [{ name: 'Energy Drain', type: 'reduce_max_hp', duration: 1, value: 1 }];
+
+      const res = processCommand(state, 'talk', staticItems);
+      expect(res.state.stateFlags.barry_defeated).toBe(true);
+      expect(res.state.maxHP).toBe(10);
+      expect(res.state.playerHP).toBe(7);
+      expect(res.state.activeEffects).toEqual([]);
+      expect(res.messages.some((m) => m.text.includes('Max HP restored to 10'))).toBe(true);
+    });
+
+    it('Adventure Mode Fred Level 2 splashes adjacent enemies even when no enemy stands on Freds tile', () => {
+      const room = createArenaRoom({
+        entities: [{ id: 'adj_mob', name: 'Syrup Bandit', x: 2, y: 1, hp: 5, maxHP: 5, damage: 1 }],
+      });
+      let state = initGameState(room);
+      state.playerPosition = { x: 2, y: 2 };
+      state.activeCharacter = 'fred';
+      state.characterLevel = 2;
+
+      const res = processCommand(state, 'scream', staticItems);
+      expect(res.state.enemyHP.adj_mob).toBe(4);
+      expect(res.messages.some((m) => m.text.includes('Resonance splash'))).toBe(true);
+    });
+
+    it('getActiveObjective tracks Story Mode milestones', () => {
+      let state = initGameState(worldData.freds_house);
+      expect(getActiveObjective(state)).toContain('Fridge');
+      state.stateFlags.room_freds_house_tile_item_fridge_opened = true;
+      expect(getActiveObjective(state)).toContain('Freddista');
+      state.stateFlags.freddista_joined = true;
+      expect(getActiveObjective(state)).toContain('Dark Corner');
+      state.stateFlags.chapter_2_completed = true;
+      expect(getActiveObjective(state)).toContain('Bridge of Blah');
+      state.stateFlags.story_epilogue_seen = true;
+      expect(getActiveObjective(state)).toContain('Chapter 2 Complete');
     });
   });
 

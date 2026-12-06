@@ -1,5 +1,6 @@
 import React from 'react';
 import { isTileVisible } from '../engine/roomEngine';
+import { getRoomData } from '../data/worldData';
 
 /**
  * GridViewer — 5×5 tactical grid visualization.
@@ -237,9 +238,36 @@ export default function GridViewer({ grid, playerPosition, stateFlags, entities,
 
                   const hpPct = combatant ? Math.max(0, Math.min(100, (combatant.currentHp / combatant.maxHp) * 100)) : 0;
                   const hpBarColor = hpPct > 60 ? '#4ade80' : hpPct > 30 ? '#facc15' : '#ef4444';
+
+                  let tileHoverDetail = config.label;
+                  if (tileType === 'npc_barry' && !stateFlags?.barry_defeated) {
+                    tileHoverDetail = stateFlags?.barry_burned
+                      ? 'Barry the Battery — 🔥 Overheating! TALK to him!'
+                      : "Barry the Battery (Boss — check Willy's clues)";
+                  } else if (tileMeta?.targetRoomId && tileMeta.targetRoomId !== 'victory_exit') {
+                    const destName = getRoomData(tileMeta.targetRoomId)?.room_name;
+                    if (destName) tileHoverDetail = `${config.label} → ${destName}`;
+                  }
+                  if (tileMeta?.conditions && isStaticVisible) {
+                    const { requiredItem, requiredFlag } = tileMeta.conditions;
+                    const flagMet = !requiredFlag || Boolean(stateFlags?.[requiredFlag]) ||
+                      (requiredFlag === 'corner_illuminated' && abilities?.some(a => a.id === 'detectives_intuition')) ||
+                      (requiredFlag === 'master_tinkerer_check' && abilities?.some(a => a.id === 'master_tinkerer'));
+                    if (!flagMet) {
+                      const reqHint = requiredFlag === 'corner_illuminated'
+                        ? 'Needs light source'
+                        : requiredFlag === 'freddista_joined'
+                          ? 'Needs Freddista'
+                          : requiredItem === 'slipper_key'
+                            ? 'Needs Slipper Key'
+                            : 'Locked';
+                      tileHoverDetail += ` (${reqHint})`;
+                    }
+                  }
+
                   const cellTitle = combatant
                     ? `(${x},${y}) ${combatant.name}: ${combatant.currentHp}/${combatant.maxHp} HP`
-                    : `(${x},${y}) ${config.label}`;
+                    : `(${x},${y}) ${tileHoverDetail}`;
 
                   return (
                     <div

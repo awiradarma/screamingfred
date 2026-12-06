@@ -175,10 +175,11 @@ export default function MobileController({ onSubmit, disabled }) {
     { id: 'deduce', label: 'Deduce', icon: '🕵️' },
     { id: 'lah', label: 'Yell Lah', icon: '📢' },
     { id: 'bridge', label: 'Form Bridge', icon: '🍌' },
+    { id: 'hint', label: 'Hint', icon: '💡' },
   ];
 
   const actions = allActions.filter(
-    a => availableActionIds.includes(a.id) || (a.id === 'talk' && hasMoreNpcDialogue)
+    a => availableActionIds.includes(a.id) || (a.id === 'talk' && hasMoreNpcDialogue) || a.id === 'hint'
   );
 
   return (

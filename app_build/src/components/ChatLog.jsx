@@ -7,9 +7,28 @@ import React, { useEffect, useRef } from 'react';
 export default function ChatLog({ messages }) {
   const bottomRef = useRef(null);
   const containerRef = useRef(null);
+  const hasMountedRef = useRef(false);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const container = containerRef.current;
+    if (!container) return;
+
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      // Snap straight to the bottom on initial mount (e.g. returning from Map tab)
+      container.scrollTop = container.scrollHeight;
+      return;
+    }
+
+    const rafId = requestAnimationFrame(() => {
+      if (typeof container.scrollTo === 'function') {
+        container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+      } else {
+        container.scrollTop = container.scrollHeight;
+      }
+      bottomRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' });
+    });
+    return () => cancelAnimationFrame(rafId);
   }, [messages]);
 
   const getTypeClass = (type) => {

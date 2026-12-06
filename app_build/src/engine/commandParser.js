@@ -25,6 +25,7 @@ const ACTION_ALIASES = {
   deduce:   'deduce',   magnify: 'deduce', scan: 'deduce',
   lah:      'lah',
   bridge:   'bridge',   lay: 'bridge',
+  hint:     'hint',     clue: 'hint',  tip: 'hint',
 };
 
 /**
@@ -98,6 +99,7 @@ export function getHelpText(state = null) {
     });
   }
 
+  baseCommands.push({ cmd: 'hint', desc: 'Get a helpful hint for your current room or quest' });
   baseCommands.push({ cmd: 'help / ?', desc: 'Show this help message' });
   return baseCommands;
 }

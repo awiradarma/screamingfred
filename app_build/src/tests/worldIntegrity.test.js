@@ -262,11 +262,10 @@ describe('Tier 1: World & Data Integrity', () => {
         expect(room.player_start.y).toBeGreaterThanOrEqual(0);
         expect(room.player_start.y).toBeLessThan(5);
 
-        // Confirm validateRoom only flags the known narrow-corridor width and omitted world_coord
+        // Confirm validateRoom only flags the known narrow-corridor width
         const validation = validateRoom(room);
         expect(validation.valid).toBe(false);
         expect(validation.errors).toEqual([
-          "Missing 'world_coord'",
           'Row 0 must have exactly 5 columns',
           'Row 1 must have exactly 5 columns',
           'Row 2 must have exactly 5 columns',
@@ -355,10 +354,7 @@ describe('Tier 1: World & Data Integrity', () => {
 
       for (const [roomId, room] of Object.entries(worldData)) {
         if (!room.world_coord) {
-          expect(
-            NARROW_CORRIDOR_ROOMS.has(roomId),
-            `Unexpected room without world_coord: ${roomId}`
-          ).toBe(true);
+          missingFromRegistry.push(`${roomId} (missing world_coord)`);
           continue;
         }
 
